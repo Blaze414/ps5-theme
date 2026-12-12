@@ -18,7 +18,7 @@ the plugin stops, and the plugin puts your theme back each time etaHEN starts.
 
 ![The theme library](docs/screenshots/library.png)
 
-Version 1.91. Developed and tested on a PS5 with firmware 13.42, both with
+Version 2.01. Developed and tested on a PS5 with firmware 13.42, both with
 etaHEN 2.5B (unified build) and on its own from PS5 Payload Manager.
 
 > **About the screenshots.** They were taken from the author's own console.
@@ -116,12 +116,15 @@ etaHEN 2.5B (unified build) and on its own from PS5 Payload Manager.
   1.88), the plugin crashing included (see
   [A home screen that never came back](docs/challenges.md#a-home-screen-that-never-came-back)
   and [A console that didn't wake (again)](docs/challenges.md#a-console-that-didnt-wake-again)).
-  That is a race with the system: twice on 13.42, before 1.88, the plugin was
-  too late, the system removed empty folders of `/user`, and the console
+  That was a race with the system, and the plugin lost it: twice on 13.42,
+  before 1.88, the system removed empty folders of `/user` and the console
   didn't come back from rest mode until it was restarted, which made them
-  again (see
+  again, and the kernel log caught it removing folders again on 1.97. Since
+  1.99 the game icons, the overlays in the home screen's view of `/user`, come
+  out as soon as the system begins closing it, a few seconds earlier (see
   [Empty folders the system removed at rest mode](docs/challenges.md#empty-folders-the-system-removed-at-rest-mode)).
-  To rule it out, choose **No theme** before rest mode. If the console ever
+  Until that is confirmed on more consoles, choose **No theme** before rest
+  mode to rule it out. If the console ever
   doesn't wake, hold its power button until it beeps twice and switches off,
   then start it: the theme comes back with the plugin. Send the log (the
   manager's Settings, then **Log**) with what happened.
@@ -165,7 +168,9 @@ page reloads itself with the new version. (This works from 1.23 on: to get
 with or without etaHEN. Once the new version runs, it also takes the place of
 the older copies installed in etaHEN's plugin folder and PS5 Payload
 Manager's payload folders, so the next start runs the new version too, and
-then the file in the update folder is removed (since 1.62).
+then the file in the update folder is removed (since 1.62). An older
+`ps5-theme-stop.elf` there is replaced with the one of the new version too
+(since 1.93), so the two always match.
 
 **If the manager can't be reached:** start ps5-theme again (from the Toolbox
 or PS5 Payload Manager). The new copy takes over from the running one even
@@ -174,7 +179,9 @@ start `ps5-theme-stop.elf` from a payload loader or PS5 Payload Manager, then
 start ps5-theme again. It stops the running copy and leaves your theme on the
 screen, apart from the games' and apps' pictures until ps5-theme runs again
 (see [Stopping without a restart](docs/how-it-works.md#stopping-without-a-restart)). No restart
-is needed in either case.
+is needed in either case. While the home screen is using your theme's font,
+the plugin doesn't stop (since 1.97): taking the font out then has crashed
+the console. Starting ps5-theme again still takes over.
 
 ## Running without etaHEN
 
@@ -299,10 +306,15 @@ the table says where each one is now.
   been seen on the console yet.
 - etaHEN's plugin **Stop** ends the plugin at once, with no chance to tidy
   up: overlays stay until you choose **No theme** in the library, start the
-  plugin again, or reboot. With games' icons or a font in the theme, choose
+  plugin again, or reboot. It also can't put the plugin's root folder back
+  as it ends (see [Challenges](docs/challenges.md#a-panic-at-the-fourth-exit)),
+  so after stopping it that way a few times, restart the console. With games' icons in the theme, choose
   **No theme** (or use `ps5-theme-stop`) before stopping it that way: an
   overlay left in the home screen's own folders when it restarts at rest mode
-  can keep it, or every app, from starting until the console restarts.
+  can keep it, or every app, from starting until the console restarts. With a
+  font in the theme, restart the console before starting the plugin again:
+  twice, the start after a stop that left the font in the home screen crashed
+  the console (see [Challenges](docs/challenges.md#the-font-the-home-screen-keeps-open)).
 
 ## Removing
 

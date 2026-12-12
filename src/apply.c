@@ -674,7 +674,6 @@ collect_targets(const char *files_root, const char *rel,
   return ret;
 }
 
-#define MAX_ALL_VIEWS 8192      /* every nullfs mount on the console (1,072 seen on 13.42) */
 #define MAX_PREV      (MAX_TARGETS * 2)   /* stage folders kept: the applied theme's and the previous one's */
 
 /* A stage folder of an earlier apply, which may be reused: the applied
@@ -725,13 +724,17 @@ view_source(const plat_view_t *all, int n, char *from, size_t size) {
   }
 }
 
-/* All views of themable folders, from the full mount table. */
+/* All views of themable folders, from the full mount table, in the order they were made. A sandbox name closed when
+   its app exited opens again here once the system has made a new sandbox under it (sandboxes_reborn). */
 int
 relevant_views(plat_view_t *out, int max) {
-  plat_view_t *all = malloc(sizeof(*all) * MAX_ALL_VIEWS);
+  plat_view_t *all = malloc(sizeof(*all) * PLAT_MAX_VIEWS);
   int count = 0;
   if(!all) return 0;
-  int n = plat_list_views(all, MAX_ALL_VIEWS);
+  sandbox_look_t look;
+  sandbox_look_begin(&look);
+  int n = plat_list_views(all, PLAT_MAX_VIEWS);
+  sandboxes_reborn(all, n, n < PLAT_MAX_VIEWS, &look);
   for(int i = 0; i < n && count < max; i++) {
     plat_view_t v = all[i];
     view_source(all, n, v.from, sizeof(v.from));
@@ -1214,24 +1217,21 @@ mount_overlay(const char *src, const char *on) {
   return 1;
 }
 
-/* Only the newest sandbox of each app is covered: older ones belong to
-   instances that have exited (after rest mode, or a restart) and are being
-   or have been taken down by the system, which leaves some behind for good
-   (13.42 keeps old ShellUI sandboxes' /system_ex views). Nor one that is
-   not newer than an instance seen exiting: between ShellUI exiting and its
-   next sandbox appearing, a leftover would otherwise be the newest. */
+/* Only the newest sandbox of each app is covered: older ones belong to instances that have exited (after rest mode,
+   or a restart) and are being or have been taken down by the system, which leaves some behind for good (13.42 keeps
+   some views of old ShellUI sandboxes). The newest is the one with the view made last (`views` are in the order
+   made): not the highest number, as 13.42 gives a name again once its sandbox is gone. Nor one whose app was seen
+   exiting (sandbox_closed): between ShellUI exiting and its next sandbox appearing, a leftover would otherwise be the
+   newest. */
 static int
 sandbox_current(const plat_view_t *views, int nviews, const char *on) {
   char box[64];
   if(!sandbox_of(on, box, sizeof(box))) return 1;
   if(sandbox_closed(on)) return 0;
-  const char *us = strrchr(box, '_');
-  size_t app = (size_t)(us - box);
-  int mine = atoi(us + 1);
-  for(int v = 0; v < nviews; v++) {
+  size_t app = (size_t)(strrchr(box, '_') - box) + 1;   /* "/mnt/sandbox/<app>_" */
+  for(int v = nviews - 1; v >= 0; v--) {
     char other[64];
-    if(!sandbox_of(views[v].on, other, sizeof(other)) || strncmp(other, box, app + 1)) continue;
-    if(atoi(other + app + 1) > mine) return 0;
+    if(sandbox_of(views[v].on, other, sizeof(other)) && !strncmp(other, box, app)) return !strcmp(other, box);
   }
   return 1;
 }
@@ -1239,29 +1239,34 @@ sandbox_current(const plat_view_t *views, int nviews, const char *on) {
 
 static char mount_points[MAX_RECORDS][1024];   /* main thread only */
 
-/* The records of overlays the guard took out (see release_sandbox in shellui.c): those
-   in a closed sandbox that are no longer mounted go. Main thread. */
+/* The records of overlays the guard took out (see release_sandbox and take_out_early in shellui.c): those in a
+   closed sandbox, or held out while the home screen closes (closing_held), that are no longer mounted go. Main
+   thread. */
 void
 tidy_records(void) {
   int n = read_mount_records(records, MAX_RECORDS), left = 0;
   for(int i = 0; i < n; i++) {
-    if(!sandbox_closed(records[i].on) || plat_is_our_mount(records[i].on, BASE_DIR "/")) records[left++] = records[i];
+    const char *on = records[i].on;
+    if(!(sandbox_closed(on) || closing_held(on)) || plat_is_our_mount(on, BASE_DIR "/")) records[left++] = records[i];
   }
   if(left != n && write_mount_records(records, left)) log_err("could not update the overlay records");
 }
 
 /* Stopping on request (ps5-theme-stop, SIGUSR2): the theme stays for the
    next copy to carry on with, except the overlays of games' and apps'
-   pictures and of fonts, which must not stay in ShellUI's view with no copy
-   running to take them out when ShellUI exits (see release_sandbox in shellui.c). Newest first;
-   one still in use stays. The number taken out. */
+   pictures, which must not stay in ShellUI's view with no copy running to
+   take them out when ShellUI exits (see release_sandbox in shellui.c), and
+   those in /mnt/rnps, for the same reason at a restart (take_out_early). There
+   is no stop while a font of ours is in its sandbox (home_screen_font), and
+   none is tried here (stop_mount_point). Newest first; one still in use
+   stays. The number taken out. */
 int
 release_titles(int *stuck) {
   int n = read_mount_records(records, MAX_RECORDS), nrec = 0, left = 0;
-  for(int i = 0; i < n; i++) if(title_mount_point(records[i].on)) snprintf(mount_points[nrec++], 1024, "%s", records[i].on);
-  int out = release_overlays("", title_mount_point, mount_points, nrec, stuck);
+  for(int i = 0; i < n; i++) if(stop_mount_point(records[i].on)) snprintf(mount_points[nrec++], 1024, "%s", records[i].on);
+  int out = release_overlays("", stop_mount_point, mount_points, nrec, stuck);
   for(int i = 0; i < n; i++) {
-    if(!title_mount_point(records[i].on) || plat_is_our_mount(records[i].on, BASE_DIR "/")) records[left++] = records[i];
+    if(!stop_mount_point(records[i].on) || plat_is_our_mount(records[i].on, BASE_DIR "/")) records[left++] = records[i];
   }
   if(write_mount_records(records, left)) log_err("could not record the overlays that stayed");
   return out;
@@ -1618,8 +1623,15 @@ apply_theme(const char *name) {
     snprintf(src, sizeof(src), "%s%s", files_root, j->real);
     struct stat dir_st;   /* followed: the folder may be under the previous theme's overlay */
     if(stat(j->real, &dir_st) || !S_ISDIR(dir_st.st_mode)) {
-      log_err("skip (no such folder on this firmware): %s", j->real);
-      st->state = -1;
+      /* /mnt/rnps holds the system apps' downloaded updates: an app with none runs its built-in copy (themed in
+         /system_ex), so its folder there is missing on many consoles, and nothing is skipped. */
+      if(!strncmp(j->real, "/mnt/rnps/", 10)) {
+        log_msg("not there now (no downloaded update of that system app on this console): %s", j->real);
+        st->state = STAGE_ABSENT;
+      } else {
+        log_err("skip (no such folder on this firmware): %s", j->real);
+        st->state = -1;
+      }
       continue;
     }
     int m = ensure_mirror(j->real, mirror, sizeof(mirror));
@@ -1666,7 +1678,7 @@ apply_theme(const char *name) {
     stage_t *st = &stages[job_stage[i]];
     job_mounted[i] = job_adopted[i] = 0;
     if(st->state < 0) {
-      if(!j->view) failed++;
+      if(!j->view && st->state != STAGE_ABSENT) failed++;
       continue;
     }
     int r = mount_overlay(st->dir, j->on);

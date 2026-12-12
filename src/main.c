@@ -23,6 +23,7 @@
 #include "log.h"
 #include "platform.h"
 #include "prefs.h"
+#include "running.h"
 #include "shellui.h"
 #include "status.h"
 #include "store.h"
@@ -52,8 +53,19 @@ tile_thread(void *arg) {
   return NULL;
 }
 
+static int run(void);
+
+/* Every way out of the program puts its own root and jail folders back (plat_leave): returns here, plat_exit in the
+   hand-over, the stop and the signal handlers. */
 int
 main(void) {
+  int rc = run();
+  plat_leave();
+  return rc;
+}
+
+static int
+run(void) {
   char fw[16], active[128], current[128] = {0}, taken_down[256] = "";
   pthread_t web;
   pthread_attr_t attr;
@@ -89,6 +101,11 @@ main(void) {
   }
   fw_string(fw, sizeof(fw));
   log_msg("ps5-theme %s starting, pid %d, firmware %s", PLUGIN_VERSION, getpid(), fw);
+  int borrowed = plat_root_borrowed();
+  if(borrowed > 0) log_msg("its own root folder is kept, and put back when this copy exits");
+  else if(!borrowed) log_msg("its root folder was the console's already when it started (the loader's); nothing to put back when it exits");
+  else log_err("its own root folder couldn't be read, so it can't be put back when this copy exits; restart the console after a few updates or stops");
+  log_sync();
 #ifdef TEST_HOOKS
   /* Shorter crash-loop windows ("fast,slow" seconds, and how long a home
      screen is up for its exit to count as rest mode), so the tests needn't
@@ -99,6 +116,8 @@ main(void) {
   if(fast_s > 0 && slow_s > 0) watch_set_windows(fast_s, slow_s);
   if(up_s >= 0) shellui_up_ms = up_s * 1000;
   if(left_s > 0) shellui_left_ms = left_s * 1000;
+  const char *called_off = getenv("PS5THEME_TEST_CALLED_OFF_MS");   /* (and how long before a rest counts as called off) */
+  if(called_off && atoi(called_off) > 0) shellui_called_off_ms = atoi(called_off);
 #endif
 
   /* One copy at a time. A newer copy takes over from an older one (an
@@ -227,13 +246,19 @@ main(void) {
   for(;;) {
     if(handoff_due()) {
       log_msg("handing over to the new copy; the theme stays as it is");
-      _exit(0);   /* the overlays stay; the lock is released with the process */
+      log_sync();
+      plat_exit(0);   /* the overlays stay; the lock is released with the process */
     }
-    if(stop_requested()) {
+    if(stop_requested() && home_screen_font()) {
+      stop_declined();
+      log_msg("asked to stop; this copy keeps running, as the home screen is using the theme's font (taking it out now "
+              "can crash the console)");
+    } else if(stop_requested()) {
       int stuck, out = release_titles(&stuck);
       log_msg("stopping on request: the theme stays; %d overlay(s) of games' and apps' pictures taken out until the next copy starts", out);
       if(stuck) log_err("%d overlay(s) of games' and apps' pictures are in use and stay", stuck);
-      _exit(0);   /* (the stop tool, which asked, says so on the console) */
+      log_sync();
+      plat_exit(0);   /* (the stop tool, which asked, says so on the console) */
     }
     if(mono_seconds() - last_update_check >= UPDATE_CHECK_SECONDS) {
       last_update_check = mono_seconds();

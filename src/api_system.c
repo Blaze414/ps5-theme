@@ -19,6 +19,7 @@
 #include "log.h"
 #include "platform.h"
 #include "prefs.h"
+#include "running.h"
 #include "status.h"
 #include "theme.h"
 #include "update.h"
@@ -46,10 +47,16 @@ api_handoff(request_t *req) {
 }
 
 /* ps5-theme-stop asks this copy to stop and leave the theme, as its signal (SIGUSR2) does, here: no looking for the
-   process, which the console doesn't always allow. Only a process on the console itself may ask. */
+   process, which the console doesn't always allow. Only a process on the console itself may ask. Not while the home
+   screen uses the theme's font (home_screen_font): the tool is told so (409) and says it. */
 void
 api_stop(request_t *req) {
   if(!from_console(req)) return respond_error(req->fd, 403, "only the console itself can ask for this");
+  if(home_screen_font()) {
+    log_msg("ps5-theme-stop asked this copy to stop; it keeps running, as the home screen is using the theme's font "
+            "(taking it out now can crash the console)");
+    return respond_error(req->fd, 409, STOP_DECLINED);
+  }
   log_msg("ps5-theme-stop asked this copy to stop");
   respond_ok(req->fd);
   request_stop();

@@ -23,6 +23,8 @@ typedef struct plan {
   int count, cap, skipped;
 } plan_t;
 
+#define STAGE_ABSENT (-2)   /* a stage whose folder isn't on the console now (/mnt/rnps: no update downloaded) */
+
 /* A place to mount a themed folder: the folder itself or one of the system's views of it. */
 typedef struct job {
   char on[PATH_MAX];      /* mount point */
@@ -35,7 +37,7 @@ typedef struct stage {
   char   real[PATH_MAX];
   char   dir[PATH_MAX];
   plan_t plan;
-  int    state;           /* 0 staged and verified, -1 failed */
+  int    state;           /* 0 staged and verified, -1 failed, STAGE_ABSENT its folder isn't there now */
   int    counted;
   unsigned long long fp_inputs;   /* the stock copy and the theme files it was built from */
   unsigned long long fp_staged;   /* the theme files as they are in dir */

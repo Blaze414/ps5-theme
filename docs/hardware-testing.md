@@ -30,7 +30,8 @@ is a test of new software on your console; don't start it right before you need 
 
 - **The theme looks wrong:** in the manager's library, choose **No theme**.
 - **The manager doesn't answer:** start ps5-theme again; if that doesn't help, start `ps5-theme-stop.elf`, which stops
-  it and leaves the theme.
+  it and leaves the theme. It doesn't stop while the home screen is using the theme's font (it says so); restart the
+  console then.
 - **The console doesn't wake from rest mode, or the home screen doesn't come back:** hold the console's power button
   until it beeps twice and switches off, then start it again. The theme comes back with the plugin; choose **No
   theme** if you'd rather it didn't. Then report it, with the log: this is the most useful report there is.

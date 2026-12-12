@@ -128,7 +128,7 @@ signal_name(int sig) {
 
 static void
 fatal_handler(int sig, siginfo_t *info, void *ucontext) {
-  if(in_crash) _exit(71);
+  if(in_crash) plat_exit(71);
   in_crash = 1;
 
   /* First, before the report (whose stack walk may fault again): what must not be left behind with no copy
@@ -211,7 +211,7 @@ fatal_handler(int sig, siginfo_t *info, void *ucontext) {
   put(&so, "\n");
 
   /* Exit without a core dump so the system crash reporter is not triggered. */
-  _exit(70);
+  plat_exit(70);
 }
 
 
@@ -220,7 +220,7 @@ stop_handler(int sig) {
   out_t so = { 1 };
   (void)sig;
   put(&so, "[ps5-theme] stopping on request\n");
-  _exit(0);
+  plat_exit(0);
 }
 
 

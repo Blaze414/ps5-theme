@@ -97,12 +97,11 @@ def main():
     files = [os.path.join("src", f) for f in sorted(os.listdir(SRC)) if f.endswith((".c", ".h"))] + EXTRA
     defined_anywhere = set()
     for rel in files:
-        if not rel.endswith(".c"):
-            continue
         code = code_only(open(os.path.join(ROOT, rel), encoding="utf-8").read())
         defined_anywhere.update(re.findall(r"^(?:[A-Za-z_][\w \*]*?[\s\*])?([A-Za-z_]\w*)\s*\([^;]*?\)\s*(?:__attribute__\(\([^)]*\)\)\s*)?\{",
                                            code, re.M | re.S))
-        defined_anywhere.update(re.findall(r"^([a-z_]\w*)\s*\(", code, re.M))
+        if rel.endswith(".c"):   # (a header's static inline ones have their body; its other lines are declarations)
+            defined_anywhere.update(re.findall(r"^([a-z_]\w*)\s*\(", code, re.M))
     for h, (_, funcs) in headers.items():
         for fn in sorted(funcs - defined_anywhere):
             if h != "platform.h" or fn not in defined_anywhere:

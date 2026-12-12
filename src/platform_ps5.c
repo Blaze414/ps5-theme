@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -137,6 +138,19 @@ lookup(const char *lib, const char *sym) {
 }
 
 
+/* The root and jail folders the process started with, and the console's root it points them at. The SDK's setters
+   write the pointer into the kernel's table and take no reference on the folder, and as a process exits the kernel
+   releases the folders its table points at. Left pointing at the console's root, each exit released that folder
+   twice more than it had been taken: on 2026-11-06 the console panicked twice, each time at the fourth exit of the
+   plugin or its stop tool since it had started (two updates, then a stop: the plugin's exit and the stop tool's).
+   Put back as the process exits, the kernel releases the folders it did take, and the console's root is left as it
+   was. A process ended by SIGKILL can't put them back.
+   The SDK's readers give 0 both when the read fails and when the folder is empty, which the jail folder can be (a
+   process outside a jail). Once the table itself has been read, a 0 is an empty folder, and is put back as one. */
+static intptr_t start_rootdir, start_jaildir, console_root;
+static int start_known;   /* the table was read, so the start values are what was there */
+static atomic_int root_set, root_left;
+
 int
 plat_init(void) {
   uint8_t caps[16];
@@ -151,9 +165,43 @@ plat_init(void) {
   /* See the real filesystem root, not a sandbox view. */
   intptr_t root = kernel_get_root_vnode();
   if(!root) return -1;
+  start_known = kernel_get_proc_filedesc(pid) != 0;
+  start_rootdir = kernel_get_proc_rootdir(pid);
+  start_jaildir = kernel_get_proc_jaildir(pid);
+  console_root = root;
   if(kernel_set_proc_rootdir(pid, root)) return -1;
-  if(kernel_set_proc_jaildir(pid, root)) return -1;
+  atomic_store(&root_set, 1);   /* (from here, plat_leave puts back what was changed) */
+  if(kernel_set_proc_jaildir(pid, root)) {
+    plat_leave();
+    return -1;
+  }
   return 0;
+}
+
+
+void
+plat_leave(void) {
+  if(!atomic_load(&root_set) || atomic_exchange(&root_left, 1)) return;
+  /* Not known, or no root folder read: nothing is put back (never an empty root, which other threads may be looking
+     a path up from). The console's root, there at the start already, is left: setting it again changed nothing. */
+  if(!start_known || !start_rootdir) return;
+  pid_t pid = getpid();
+  if(start_jaildir != console_root) kernel_set_proc_jaildir(pid, start_jaildir);
+  if(start_rootdir != console_root) kernel_set_proc_rootdir(pid, start_rootdir);
+}
+
+
+_Noreturn void
+plat_exit(int code) {
+  plat_leave();
+  _exit(code);
+}
+
+
+int
+plat_root_borrowed(void) {
+  if(!start_known || !start_rootdir) return -1;
+  return start_rootdir != console_root || start_jaildir != console_root;
 }
 
 
@@ -448,6 +496,22 @@ plat_process_exiting(int pid) {
   return p->ki_stat == SZOMB || (p->ki_flag & P_WEXIT) != 0;
 }
 
+/* The system's own flag: libSceSystemService's sceSystemStateMgrIsShellUIShutdownInProgress, a poll of a kernel event
+   flag (no request to another process), set as the system starts the home screen's shutdown. On 13.42 (2026-12-06)
+   it was set before the user was logged out and the home screen's plugins unloaded, seconds before it exited. Looked
+   up once among the modules loaded (the plugin links libSceSystemService). */
+static _Bool (*shell_closing_fn)(void);
+static pthread_once_t shell_closing_once = PTHREAD_ONCE_INIT;
+static void shell_closing_lookup(void) {
+  shell_closing_fn = lookup("libSceSystemService.sprx", "sceSystemStateMgrIsShellUIShutdownInProgress");
+}
+
+int
+plat_shell_closing(void) {
+  pthread_once(&shell_closing_once, shell_closing_lookup);
+  return shell_closing_fn && shell_closing_fn();
+}
+
 
 /* The mount table in a buffer of the caller's (getmntinfo keeps one
    buffer for the whole process, and the ShellUI guard reads the table
@@ -520,6 +584,29 @@ plat_others_under(const char *stage_prefix, const char *under, char (*out)[1024]
   }
   free(sf);
   return count;
+}
+
+#define BOX_PREFIXES 8
+int
+plat_sandboxes(const char *const *prefixes, int n, const char *stage_prefix, int (*box)[PLAT_MAX_BOXES], int *count) {
+  int total, built[BOX_PREFIXES][PLAT_MAX_BOXES], nbuilt[BOX_PREFIXES] = {0};
+  if(n > BOX_PREFIXES) return -1;
+  for(int p = 0; p < n; p++) count[p] = 0;
+  struct statfs *sf = mount_table(&total);   /* in the order mounts were made */
+  if(!sf) return -1;
+  for(int i = 0; i < total; i++) {
+    if(is_ours(&sf[i], stage_prefix)) continue;
+    for(int p = 0; p < n; p++) {
+      size_t len = strlen(prefixes[p]);
+      const char *on = sf[i].f_mntonname;
+      if(strncmp(on, prefixes[p], len)) continue;
+      plat_box_seen(box[p], &count[p], atoi(on + len));
+      if(plat_is_app0(on + len)) plat_box_seen(built[p], &nbuilt[p], atoi(on + len));
+    }
+  }
+  free(sf);
+  for(int p = 0; p < n; p++) for(int b = 0; b < nbuilt[p]; b++) plat_box_seen(box[p], &count[p], built[p][b]);
+  return 0;
 }
 
 int

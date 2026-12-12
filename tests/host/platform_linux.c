@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,10 +32,37 @@
 #include "platform.h"
 
 
+/* What plat_leave writes for the tests (PS5THEME_TEST_LEAVE_MARK): "<pid> left", through a file opened now, as nothing
+   may open a path after it on the console. */
+static int leave_fd = -1;
+
 int
 plat_init(void) {
-  return getenv("FAKE_INIT_FAIL") ? -1 : 0;
+  if(getenv("FAKE_INIT_FAIL")) return -1;
+  const char *mark = getenv("PS5THEME_TEST_LEAVE_MARK");
+  if(mark) leave_fd = open(mark, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  return 0;
 }
+
+void
+plat_leave(void) {
+  static atomic_int left;
+  if(leave_fd < 0 || atomic_exchange(&left, 1)) return;
+  char line[32], digits[16];
+  int n = 0, d = 0;
+  for(unsigned p = (unsigned)getpid(); p || !d; p /= 10) digits[d++] = (char)('0' + p % 10);   /* (signal-safe) */
+  while(d) line[n++] = digits[--d];
+  memcpy(line + n, " left\n", 6);
+  if(write(leave_fd, line, (size_t)n + 6) < 0) { /* nothing better to do */ }
+}
+
+_Noreturn void
+plat_exit(int code) {   /* (as on the console) */
+  plat_leave();
+  _exit(code);
+}
+
+int plat_root_borrowed(void) { return 1; }
 
 
 uint32_t
@@ -440,6 +468,14 @@ plat_process_exiting(int pid) {
 }
 
 
+/* While the file PS5THEME_TEST_SHELL_CLOSING names exists: the system closing the home screen. */
+int
+plat_shell_closing(void) {
+  const char *name = getenv("PS5THEME_TEST_SHELL_CLOSING");
+  return name && !access(name, F_OK);
+}
+
+
 /* Is mount point `outer` the folder `on`, or one holding it? */
 static int
 holds(const char *outer, const char *on) {
@@ -499,6 +535,29 @@ plat_our_top_mounts(const char *stage_prefix, const char *under, char (*out)[102
   free(mine);
   free(ours);
   return count;
+}
+
+#define BOX_PREFIXES 8
+int
+plat_sandboxes(const char *const *prefixes, int n, const char *stage_prefix, int (*box)[PLAT_MAX_BOXES], int *count) {
+  char line[4096], root[PATH_MAX], point[PATH_MAX];
+  int built[BOX_PREFIXES][PLAT_MAX_BOXES], nbuilt[BOX_PREFIXES] = {0};
+  for(int p = 0; p < n; p++) count[p] = 0;
+  if(emulated() || n > BOX_PREFIXES) return -1;
+  FILE *f = fopen("/proc/self/mountinfo", "r");   /* in the order mounts were made */
+  if(!f) return -1;
+  while(fgets(line, sizeof(line), f)) {
+    if(sscanf(line, "%*s %*s %*s %4095s %4095s", root, point) != 2 || !strncmp(root, stage_prefix, strlen(stage_prefix))) continue;
+    for(int p = 0; p < n; p++) {
+      size_t len = strlen(prefixes[p]);
+      if(strncmp(point, prefixes[p], len)) continue;
+      plat_box_seen(box[p], &count[p], atoi(point + len));
+      if(plat_is_app0(point + len)) plat_box_seen(built[p], &nbuilt[p], atoi(point + len));
+    }
+  }
+  fclose(f);
+  for(int p = 0; p < n; p++) for(int b = 0; b < nbuilt[p]; b++) plat_box_seen(box[p], &count[p], built[p][b]);
+  return 0;
 }
 
 int

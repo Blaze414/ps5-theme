@@ -78,6 +78,22 @@ vlog(const char *level, const char *fmt, va_list ap) {
 }
 
 
+/* For the moments that may come just before a kernel panic, which loses what the console hadn't written out: on
+   2026-11-06 the lines of a stop and of the start after it went with one, and nothing said what had happened. Not
+   for every line: each waits for the storage. */
+void
+log_sync(void) {
+  if(writing_log) return;
+  pthread_mutex_lock(&log_lock);
+  int fd = fs_open_append(LOG_FILE, 1);
+  if(fd >= 0) {
+    if(fsync(fd)) { /* nothing better to do */ }
+    close(fd);
+  }
+  pthread_mutex_unlock(&log_lock);
+}
+
+
 long long
 mono_seconds(void) {
   struct timespec ts;

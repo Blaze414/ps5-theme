@@ -5,6 +5,8 @@
 void log_init(void);
 void log_msg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void log_err(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* What the log says so far, put on storage now (a kernel panic loses what the console hadn't written out yet). */
+void log_sync(void);
 /* A notification on the console, one line. */
 void notify(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* Two lines with the plugin's icon beside them, as etaHEN's own (TOAST_ICON). */

@@ -6,9 +6,18 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 
 /* Raise privileges and leave the sandbox. 0 on success. */
 int      plat_init(void);
+/* The process's own root and jail folders back, as it started with them: the last thing before it exits (see
+   plat_init). Once; any thread, and from a signal handler. Nothing after it may open a path. */
+void     plat_leave(void);
+/* plat_leave, then _exit(code). */
+_Noreturn void plat_exit(int code);
+/* 1 when plat_init pointed the root folder at the console's and keeps the process's own to put back; 0 when it
+   found it there already (the loader had done it); -1 when it couldn't read it, and so puts nothing back. */
+int      plat_root_borrowed(void);
 
 /* Firmware as 0xMMmm0000, e.g. 0x13420000 for 13.42. 0 if unknown. */
 uint32_t plat_fw_version(void);
@@ -40,6 +49,7 @@ typedef struct plat_view {
   char on[512];
 } plat_view_t;
 int      plat_list_views(plat_view_t *out, int max);
+#define  PLAT_MAX_VIEWS 8192    /* every nullfs mount on the console (1,072 seen on 13.42) */
 
 /* Is anything mounted at `path`, or at a folder under it (from the mount table)? 1 yes, 0 no, -1 can't tell. */
 int      plat_mounted_under(const char *path);
@@ -104,6 +114,38 @@ int      plat_our_top_mounts(const char *stage_prefix, const char *under, char (
    more than `max`), or -1 where it can't be listed. */
 int      plat_others_under(const char *stage_prefix, const char *under, char (*out)[1024], int max, int *ours);
 
+/* For each of `prefixes` (such as "/mnt/sandbox/NPXS40087_"), the sandboxes named <prefix><n> that have a mount
+   (this plugin's overlays, mounts of folders under `stage_prefix`, left out): their numbers in box[i], from one look
+   at the table, which lists mounts in the order made. Those with an app0 mount (plat_is_app0) come last, in the
+   order those were made: the system makes it as it builds a sandbox for the app it runs there, and takes it down
+   with it, so the running one comes last. The others, by their last mount: other programs mount into sandboxes'
+   folders too, closed ones included (a payload mounting /user/data into every sandbox folder it finds made a closed
+   ShellUI sandbox look newest, 2026-11-08). count[i] of them, at most PLAT_MAX_BOXES (the oldest go first).
+   0, or -1 where the table can't be listed. */
+#define  PLAT_MAX_BOXES 32
+int      plat_sandboxes(const char *const *prefixes, int n, const char *stage_prefix, int (*box)[PLAT_MAX_BOXES],
+                        int *count);
+
+/* After a sandbox prefix ("/mnt/sandbox/NPXS40087_"): whether the rest is "<n>/app0", the mount of the app's own
+   folder the system makes in a sandbox it builds to run that app. */
+static inline int
+plat_is_app0(const char *after_prefix) {
+  const char *p = after_prefix;
+  while(*p >= '0' && *p <= '9') p++;
+  return p != after_prefix && !strcmp(p, "/app0");
+}
+
+/* Note a mount in a sandbox for plat_sandboxes: `inst` moves to the end of box[], the newest. */
+static inline void
+plat_box_seen(int *box, int *count, int inst) {
+  int i = 0;
+  while(i < *count && box[i] != inst) i++;
+  if(i == *count && *count == PLAT_MAX_BOXES) i = 0;   /* full: the oldest goes */
+  else if(i == *count) (*count)++;
+  for(; i < *count - 1; i++) box[i] = box[i + 1];
+  box[*count - 1] = inst;
+}
+
 /* Every thread: "pid tid name / process name" lines, for diagnosis. */
 void     plat_dump_threads(FILE *out);
 
@@ -124,6 +166,10 @@ int      plat_wait_exit(int pid, int ms);
 /* 1 once process `pid` has begun to exit (the kernel's "working on exiting"; where that can't be told, once it is a
    zombie), or is gone; 0 while it runs. Ahead of plat_wait_exit by as long as a big process takes to wind down. */
 int      plat_process_exiting(int pid);
+
+/* 1 once the system has begun closing the home screen, for rest mode, a restart or turning off: seconds before its
+   process begins to exit. 0 otherwise, or where it can't be told. */
+int      plat_shell_closing(void);
 
 /* One unmount attempt, without waiting for the folder to be free. */
 int      plat_unmount_once(const char *on);

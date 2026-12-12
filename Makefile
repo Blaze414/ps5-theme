@@ -10,7 +10,7 @@ endif
 .DEFAULT_GOAL := all
 
 TITLE_ID := THEM00001
-VERSION  := 1.91
+VERSION  := 2.01
 
 ELF    := ps5-theme.elf
 PLUGIN := ps5-theme.plugin
@@ -30,8 +30,9 @@ LDADD  := -Wl,--no-as-needed -lSceSystemService -lSceUserService -lSceSysmodule 
 all: $(PLUGIN) $(STOP)
 
 # http.c embeds $(WEB_EMBED) with .incbin, relative to this directory; meta.c embeds $(META) and the logo.
-$(ELF): $(SRCS) $(CORE_HDRS) $(WEB_EMBED) $(META)
-	$(CC) $(CFLAGS) -o $@ $(SRCS) $(LDADD)
+# update.c embeds $(STOP), the stop tool of the same version, to put in place of older installed ones.
+$(ELF): $(SRCS) $(CORE_HDRS) $(WEB_EMBED) $(META) $(STOP)
+	$(CC) $(CFLAGS) -DSTOP_EMBED='"$(STOP)"' -o $@ $(SRCS) $(LDADD)
 	python3 tools/payload_meta.py check $@ $(TITLE_ID) $(VERSION)
 	python3 tools/check_syscalls.py $@
 

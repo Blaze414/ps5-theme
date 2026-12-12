@@ -872,7 +872,15 @@ Lines worth knowing:
   system's view(s) in the sandboxes that closed with it were still up, which
   stay until a restart: …"** names views the system couldn't take down; they
   are read-only and harmless, but send the log (see
-  [Challenges](challenges.md#views-left-up-after-every-rest)).
+  [Challenges](challenges.md#views-left-up-after-every-rest)). With
+  **"; made again under the same name since: NPXS40101_000, …"**, the system
+  made new sandboxes under those names, and the theme covers them (since
+  1.92). **"NPXS40101_000: a new sandbox under the name of one that closed,
+  covered as any other"** says the same as it happens.
+- **"update: /data/pldmgr/payloads/local/ps5-theme-stop/ps5-theme-stop.elf is
+  now ps5-theme-stop 1.93, to match the plugin"**: the stop tool installed
+  there was older than the plugin and was replaced with the plugin's own
+  (since 1.93).
 - **"the home screen hasn't started again … s after it exited"** (an error):
   the console isn't coming back from rest mode. It says what the plugin left
   in the old home screen's sandbox and whether `/user/bgft` is there (see

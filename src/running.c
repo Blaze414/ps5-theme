@@ -5,6 +5,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -21,6 +22,7 @@
 #include "config.h"
 #include "log.h"
 #include "platform.h"
+#include "shellui.h"
 
 #define RELEASE_MAX 1024
 
@@ -103,6 +105,58 @@ title_mount_point(const char *on) {
   size_t n = strlen(on);
   if(in_sandbox && n >= sizeof(fonts) - 1 && !strcmp(on + n - (sizeof(fonts) - 1), fonts)) return 1;
   return !strncmp(on, "/user/", 6) || !strncmp(on, "/original_user/", 15);
+}
+
+/* A home screen sandbox's view of the fonts folder: "<SHELLUI_SANDBOX><n>/.../common/font". */
+static int
+home_font_point(const char *on) {
+  static const char fonts[] = "/common/font";
+  size_t n = strlen(on);
+  return !strncmp(on, SHELLUI_SANDBOX, sizeof(SHELLUI_SANDBOX) - 1) && n >= sizeof(fonts) - 1 &&
+         !strcmp(on + n - (sizeof(fonts) - 1), fonts);
+}
+
+/* Is a font of ours in a home screen's sandbox? The home screen keeps its font files open for as long as it runs, so
+   that overlay can't come out while it does. Both kernel panics after a stop came at the next start, after a stop
+   that tried to take such a font out, couldn't (in use), and left it behind with no copy running: 1.93 on 2026-11-06
+   and 1.96 on 2026-11-08, one font overlay each. Stops that found none (1.94, and four on 1.95) were fine. Left
+   behind on purpose it would be no better: with no copy running, nothing takes it out when the home screen exits,
+   and a font of ours left in a home screen's sandbox once kept the next home screen from starting (2026-10-29). So
+   nothing stops while there is one. Read from the mount table, or the records where it can't be listed that way;
+   1 when it can't be told either way. Safe from any thread. */
+int
+home_screen_font(void) {
+  char (*mine)[1024] = malloc(sizeof(*mine) * RELEASE_MAX), line[PATH_MAX + 800];
+  int n = mine ? plat_our_mounts(BASE_DIR "/", SHELLUI_SANDBOX, mine, RELEASE_MAX) : -1, found = 0;
+  for(int i = 0; i < n && !found; i++) found = home_font_point(mine[i]);
+  free(mine);
+  if(n >= 0) return found;
+  FILE *f = fopen(MOUNTS_FILE, "r");
+  if(!f) return errno == ENOENT ? 0 : 1;
+  while(!found && fgets(line, sizeof(line), f)) {
+    line[strcspn(line, "\t\r\n")] = 0;
+    found = home_font_point(line) && plat_is_our_mount(line, BASE_DIR "/");
+  }
+  fclose(f);
+  return found;
+}
+
+/* In the system apps' update folder (a volume of the system's own, writable), or any sandbox's view of it: with ours
+   in, the system couldn't take that volume down at a restart (2026-12-07, see take_out_early in shellui.c). */
+int
+rnps_mount_point(const char *on) {
+  if(!strncmp(on, "/mnt/rnps/", 10)) return 1;
+  if(strncmp(on, SANDBOX_ROOT "/", sizeof(SANDBOX_ROOT))) return 0;
+  const char *slash = strchr(on + sizeof(SANDBOX_ROOT), '/');
+  return slash && !strncmp(slash, "/mnt/rnps/", 10);
+}
+
+/* What a stop takes out: title_mount_point and rnps_mount_point (with no copy running, nothing would take them out
+   before the home screen exits or the console restarts), but never a home screen's font (home_screen_font): tried
+   while the home screen has it open, it stays all the same. */
+int
+stop_mount_point(const char *on) {
+  return (title_mount_point(on) || rnps_mount_point(on)) && !home_font_point(on);
 }
 
 

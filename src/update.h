@@ -15,5 +15,6 @@ int  handoff_requested(void);
 int  handoff_due(void);              /* asked, and the newer copy is still there */
 void request_stop(void);             /* ps5-theme-stop asked (async-signal-safe) */
 int  stop_requested(void);
+void stop_declined(void);             /* not now (home_screen_font): asked again, it is looked at again */
 
 #endif

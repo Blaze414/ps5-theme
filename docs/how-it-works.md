@@ -182,6 +182,15 @@ The same care when overlays come out (since 1.69):
   `NPXS40102`) have theirs taken out at the same time. Before, about five of
   the system's views stayed after every rest on 13.42 (see
   [Challenges](challenges.md#views-left-up-after-every-rest)).
+- **A closed sandbox stays closed until the system makes it anew.** Nothing
+  goes into it again; 13.42 gives its name to a new sandbox once the old one
+  is gone, and that one is covered like any other (since 1.92). Which
+  sandbox is newest comes from the order of the mount table, not from the
+  number in its name: by the mount of the app's own folder (`app0`) the
+  system makes as it builds a sandbox, since other programs mount into
+  closed sandboxes' folders too (since 1.96; see
+  [Challenges](challenges.md#sandbox-names-given-again) and
+  [Challenges](challenges.md#other-programs-mounts-in-closed-sandboxes)).
 - **Only what is exactly ours.** An unmount by path takes off the newest
   mount at that point. Where the system has made a mount over one of ours,
   that would be the system's, so such an overlay of ours stays (the log
@@ -448,6 +457,13 @@ as long as it runs, and the kernel releases it when the process ends.
   old copy again. It is the one write outside the plugin's own folders (see
   [Never writing the system](#never-writing-the-system)). Payload Manager's
   `meta.json` and anything that isn't a ps5-theme build are left alone.
+- The stop tool too (since 1.93): each build carries the
+  `ps5-theme-stop.elf` of its own version and puts it in place of an older
+  one in the same folders. A stop tool is known by its version marker, or,
+  from before 1.93, by its own log prefix and the plugin's lock file in a
+  program that isn't the plugin; a newer one, or one of the same version, is
+  left as it is (see
+  [Challenges](challenges.md#a-stop-tool-left-behind)).
 - Only once every installed copy is up to date does it empty
   `/data/ps5-theme/update/` of copies that aren't newer than itself, and only
   those nothing has written to for a minute. That folder is only a drop box;
@@ -480,7 +496,18 @@ the tool takes out the pictures' overlays it left. A running copy the tool
 can't find is left alone, and what the tool saw is written to
 `/data/ps5-theme/dump/stop.txt` (the pid file, that process's start time as
 the console gives it now, whether the web port answers, and the threads it
-could list). It says what it did in a notification.
+could list). It says what it did in a notification. The plugin keeps the
+installed stop tool at its own version (since 1.93, see above).
+
+Since 1.97 nothing stops while a font of ours is in a home screen's sandbox.
+The home screen keeps its font files open for as long as it runs, so that
+overlay can't come out, and twice the start after a stop that left it there
+panicked the console (see [The font the home screen keeps open](challenges.md#the-font-the-home-screen-keeps-open)).
+Asked over the web port, the plugin answers 409 and keeps running; asked by
+signal, it carries on; the stop tool sends no signal and ends nothing then,
+and says "PS5 Themes is still running". When the tool holds the lock itself
+(a copy ended outright), it never tries the font, and says to restart the
+console before starting the plugin again.
 
 Overlays are taken out (here, and when ShellUI exits at rest mode) by what
 the console's mount table shows, not only by the plugin's records, so an

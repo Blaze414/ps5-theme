@@ -15,6 +15,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -47,6 +48,8 @@ ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0:halt_on_error=1:abort_on_err
            UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1",
            PS5THEME_TEST_FAIL_VERIFY="/tmp/fail-verify",   # holds a mount point whose overlay then fails its check
            PS5THEME_TEST_FREE_BYTES="/tmp/free-bytes",     # while it exists: the free space the plugin is told of
+           PS5THEME_TEST_SHELL_CLOSING="/tmp/shell-closing",  # while it exists: the system closing the home screen
+           PS5THEME_TEST_CALLED_OFF_MS="1500",             # and clear this long after, the rest was called off
            PS5THEME_TEST_AUTOSTYLE_POLL="1",               # the icon styler looks every second instead of every minute
            PS5THEME_TEST_AUTOSTYLE_SETTLE="300")           # and takes a title as installed after 5 minutes unchanged
 
@@ -603,7 +606,7 @@ S = {}  # shared state between ordered tests
 
 def t_startup():
     s = status()
-    assert s["fw"] == "13.42" and s["version"] == "1.91" and s["themes"] == [], s
+    assert s["fw"] == "13.42" and s["version"] == "2.01" and s["themes"] == [], s
     listing = open(f"{BASE}/dump/assets-v2-13.42.txt").read()
     assert f"{VSH}/bg_hub_default.dds.zst" in listing
     assert f"{HOME}/bg.png" in listing and "/mnt/rnps/apps/NPXS40099/a.png" in listing
@@ -1458,9 +1461,8 @@ def t_takeover_when_web_is_down():
 
 
 def clear_sandboxes():
-    """Takes down and removes the fake app sandboxes a test made: the plugin
-    takes the newest /mnt/sandbox/NPXS40087_<n> folder for ShellUI's, as the
-    console's numbers only grow."""
+    """Takes down and removes the fake app sandboxes a test made, so the next
+    test's numbers start from 0."""
     points = [l.split()[4] for l in open("/proc/self/mountinfo").read().splitlines()]
     for point in reversed(points):
         if point.startswith("/mnt/sandbox/"):
@@ -1491,16 +1493,266 @@ def start_shellui():
     return shell
 
 
+def system_view(box, sub="system_ex"):
+    """A view the system makes in a sandbox: /<sub> shown at <box>/<sub>."""
+    os.makedirs(f"{box}/{sub}", exist_ok=True)
+    subprocess.run(["mount", "--bind", "/" + sub, f"{box}/{sub}"], check=True)
+    return box
+
+
+def wait_covered(box):
+    """The theme's background shows in the sandbox's view: watched, covered."""
+    end = time.time() + 5
+    while crc_file(f"{box}{HOME}/bg.png") != zlib.crc32(S["bg"]):
+        assert time.time() < end, ("the view was not covered", box, log_text()[-1500:])
+        time.sleep(0.02)
+
+
+def close_shellui(shell):
+    """The home screen's process ends; what the log said from then until its exit was handled."""
+    mark = len(log_text())
+    shell.kill()
+    shell.wait()
+    end = time.time() + 5
+    while "ShellUI exited:" not in log_text()[mark:]:
+        assert time.time() < end, "the home screen's exit was not seen"
+        time.sleep(0.02)
+    return log_text()[mark:]
+
+
+def take_down(box):
+    """What the system does with a closed sandbox: its views down, newest first; one in use stays up."""
+    for point in reversed([l.split()[4] for l in open("/proc/self/mountinfo").read().splitlines()]):
+        if point.startswith(box + "/"):
+            subprocess.run(["umount", point], capture_output=True)
+
+
+def t_installed_stop_tools_kept_current():
+    """The plugin carries the stop tool of its own version and puts it in place of older ones where the console starts
+    payloads from, as it does with its own copies: on 2026-11-06 PS5 Payload Manager still had a stop tool from
+    2026-10-29 next to 1.91. Those from before the stop tool had a version are known by their own log prefix and the
+    plugin's lock file; nothing else is touched: a newer stop tool, one of the same version, the plugin's own copy,
+    another payload with only one of those strings, and Payload Manager's own files."""
+    stop = open(STOP_TOOL, "rb").read()
+    marker = re.search(rb"PS5THEME-STOP-VERSION:(\d\.\d\d):THEM00001", stop)
+    assert marker, "no version marker in the stop tool"
+    mine = marker.group(1).decode()
+    assert mine == status()["version"], (mine, status()["version"])
+    marked = lambda v: stop[:marker.start()] + f"PS5THEME-STOP-VERSION:{v}:THEM00001".encode() + stop[marker.end():]
+    legacy = b"\x7fELF" + b"\0" * 100 + b"[ps5-theme-stop] %s\0" + b"/data/ps5-theme/instance.lock\0" + b"\0" * 100
+    older = {"/data/pldmgr/payloads/local/ps5-theme-stop/ps5-theme-stop.elf": legacy,     # before 1.93: no marker
+             "/data/pldmgr/payloads/ps5-theme-stop/stop.elf": marked("1.50"),            # renamed, older Payload Manager
+             "/data/etaHEN/plugins/ps5-theme-stop.elf": marked("1.90")}
+    kept = {"/data/pldmgr/payloads/repo/ps5-theme-stop/ps5-theme-stop.elf": stop,        # the same version
+            "/data/pldmgr/payloads/local/stop-new/ps5-theme-stop.elf": marked("9.99"),   # newer
+            "/data/pldmgr/payloads/local/ps5-theme/ps5-theme.elf": open(ASAN, "rb").read(),   # the plugin carries one inside
+            "/data/pldmgr/payloads/other/tool.elf": b"\x7fELF" + b"\0" * 100 + b"[ps5-theme-stop] \0" + b"\0" * 100,
+            "/data/pldmgr/payloads/local/ps5-theme-stop/meta.json": b'{"schema": 2, "filename": "ps5-theme-stop.elf"}'}
+    applied = status()["applied"]
+    try:
+        for path, body in {**older, **kept}.items():
+            write(path, body)
+        os.chmod("/data/pldmgr/payloads/local/ps5-theme-stop/ps5-theme-stop.elf", 0o755)
+        when = {path: os.stat(path).st_mtime_ns for path in kept}
+        start = len(log_text())
+        S["plugin"].term()
+        S["plugin"] = Plugin()   # (it brings the installed copies up to date once each time it starts)
+        wait_applied(applied)
+        end = time.time() + 30
+        while any(open(path, "rb").read() != stop for path in older):
+            assert time.time() < end, ("older stop tools left", log_text()[start:][-1500:])
+            time.sleep(0.3)
+        text = log_text()[start:]
+        for path in older:
+            assert f"update: {path} is now ps5-theme-stop {mine}, to match the plugin" in text, (path, text[-1500:])
+        for path, body in kept.items():
+            assert open(path, "rb").read() == body and os.stat(path).st_mtime_ns == when[path], f"{path} was changed"
+        assert os.stat("/data/pldmgr/payloads/local/ps5-theme-stop/ps5-theme-stop.elf").st_mode & 0o777 == 0o755
+        for top in ("/data/pldmgr", "/data/etaHEN"):
+            for root, _, files in os.walk(top):
+                assert not [f for f in files if f.endswith(".ps5theme-new")], (root, files)
+        assert "could not put ps5-theme-stop" not in text
+    finally:
+        shutil.rmtree("/data/etaHEN", ignore_errors=True)
+        shutil.rmtree("/data/pldmgr", ignore_errors=True)
+
+
+def t_exits_put_the_root_back():
+    """The plugin and the stop tool point their root folder at the console's by writing the kernel's table, which takes
+    no reference, and the kernel releases that folder at every exit: each exit released the console's root twice more
+    than it had been taken, and on 2026-11-06 the console panicked at the fourth exit since it had started, twice
+    (two updates, then a stop: the plugin's exit and the stop tool's). Every way out puts the process's own folders
+    back first, once: a copy that finds one running and leaves, a stop the stop tool asks for, the stop tool itself,
+    and a termination signal."""
+    mark = "/tmp/leave-mark.txt"
+    if os.path.exists(mark):
+        os.unlink(mark)
+    env = {"PS5THEME_TEST_LEAVE_MARK": mark}
+    left = lambda: open(mark).read().splitlines() if os.path.exists(mark) else []
+    applied = status()["applied"]
+    S["plugin"].term()
+    try:
+        S["plugin"] = Plugin(env=env)
+        wait_applied(applied)
+        first = S["plugin"].proc.pid
+        assert "its own root folder is kept, and put back when this copy exits" in log_text()
+        # A second copy of the same version leaves the running one alone, and exits.
+        second = subprocess.Popen([os.path.abspath(ASAN)], env=dict(ENV, **env), cwd="/",
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert second.wait(60) == 0
+        assert left() == [f"{second.pid} left"], left()
+        # The stop tool asks the running copy to stop; both exit.
+        tool = subprocess.Popen([os.path.abspath(STOP_TOOL)], env=dict(ENV, PS5THEME_TEST_NO_THREAD_NAMES="1", **env),
+                                cwd="/", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert tool.wait(180) == 0
+        assert S["plugin"].proc.wait(30) == 0
+        assert sorted(left()) == sorted([f"{second.pid} left", f"{first} left", f"{tool.pid} left"]), left()
+        # Ended by a termination signal.
+        S["plugin"] = Plugin(env=env)
+        wait_applied(applied)
+        third = S["plugin"].proc.pid
+        S["plugin"].term()
+        assert left().count(f"{third} left") == 1 and len(left()) == 4, left()
+    finally:
+        if os.path.exists(mark):
+            os.unlink(mark)
+        if not S["plugin"].alive():
+            S["plugin"] = Plugin()
+            wait_applied(applied)
+
+
+def t_stop_tool_output_closed():
+    """A loader on port 9021 makes the connection that sent a payload its standard output, and PS5 Payload Manager
+    closes that connection once it has sent it. The stop tool's second line then raised SIGPIPE, which ended it while it
+    held the lock and before it put its root folder back: on 2026-11-08 no copy could start until the console
+    restarted. Output to a closed connection is ignored, and the lock goes as soon as the work is done."""
+    mark = "/tmp/leave-mark.txt"
+    if os.path.exists(mark):
+        os.unlink(mark)
+    applied = status()["applied"]
+    mine, theirs = socket.socketpair()
+    theirs.close()   # (the sender, gone)
+    try:
+        tool = subprocess.Popen([os.path.abspath(STOP_TOOL)], cwd="/", stdin=subprocess.DEVNULL, stdout=mine, stderr=mine,
+                                env=dict(ENV, PS5THEME_TEST_NO_THREAD_NAMES="1", PS5THEME_TEST_LEAVE_MARK=mark))
+        assert tool.wait(180) == 0, tool.returncode
+        assert S["plugin"].proc.wait(30) == 0
+        assert open(mark).read().splitlines() == [f"{tool.pid} left"]
+        S["plugin"] = Plugin()   # the lock is free
+        wait_applied(applied)
+    finally:
+        mine.close()
+        if os.path.exists(mark):
+            os.unlink(mark)
+        if not S["plugin"].alive():
+            S["plugin"] = Plugin()
+            wait_applied(applied)
+
+def t_no_stop_while_the_home_screen_has_the_font():
+    """The home screen keeps its font files open for as long as it runs, so a font of ours in its sandbox can't come
+    out then. Both kernel panics after a stop came at the next start, after a stop that tried to take such a font out,
+    couldn't, and left it behind with no copy running (1.93 on 2026-11-06, 1.96 on 2026-11-08). While one is in,
+    nothing stops: asked over the web port, by a stop tool that can't reach it (which then sends no signal), or by the
+    signal itself, the copy keeps running with nothing taken out, and the tool says so. A copy ended outright (etaHEN's
+    Stop) leaves the font in: the tool never tries it, and says to restart first. Once the home screen has exited, its
+    font out with it, a stop works as before."""
+    if EMULATED:
+        print("      (skipped: needs real mounts)", flush=True)
+        return
+    view = "/mnt/sandbox/NPXS40087_000/lJtEgWhS1P/common/font"
+    good, stock = font_fixture.font("cff", glyphs=200), zlib.crc32(open(f"{FONTS}/SST-Roman.otf", "rb").read())
+    run_tool = lambda **env: subprocess.run([os.path.abspath(STOP_TOOL)], cwd="/", timeout=300, capture_output=True, text=True,
+                                            env=dict(ENV, PS5THEME_TEST_NO_THREAD_NAMES="1", **env))
+    notes = lambda: open("/tmp/notifications.txt").read()
+    still = ("PS5 Themes is still running. The home screen is using your theme's font, and taking it out now can crash "
+             "the console. To update, start the new version.")
+    said_no = "asked to stop; this copy keeps running, as the home screen is using the theme's font"
+    assert call("POST", "/api/themes", {"id": "stopfont", "name": "Stop font"})[0] == 200
+    assert put_file("stopfont", f"{FONTS}/SST-Roman.otf", good)[0] == 200
+    assert put_file("stopfont", f"{HOME}/bg.png", S["bg"])[0] == 200
+    os.makedirs(view, exist_ok=True)
+    subprocess.run(["mount", "--bind", FONTS, view], check=True)
+    S["plugin"].term()
+    S["plugin"] = Plugin()
+    shellui = None
+    try:
+        shellui = start_shellui()
+        apply_and_wait("stopfont")
+        assert crc_file(f"{view}/SST-Roman.otf") == zlib.crc32(good)
+        records, plugin, at = open(f"{BASE}/mounts").read(), S["plugin"], len(notes())
+
+        run = run_tool()                                   # over its web port
+        assert run.returncode == 0, (run.stdout, run.stderr)
+        assert "ps5-theme-stop asked this copy to stop; it keeps running, as the home screen is using the theme's font" in log_text()
+        run = run_tool(PS5THEME_TEST_NO_WEB="1")           # the web port out of reach: no signal is sent
+        assert run.returncode == 0, (run.stdout, run.stderr)
+        assert plugin.alive() and said_no not in log_text()
+        assert notes()[at:].count(still) == 2, notes()[at:][-600:]
+        os.kill(plugin.proc.pid, signal.SIGUSR2)           # the signal all the same (a stop tool before 1.97)
+        end = time.time() + 10
+        while said_no not in log_text():
+            assert time.time() < end, log_text()[-1500:]
+            time.sleep(0.1)
+        time.sleep(1)
+        assert plugin.alive() and status()["applied"] == "stopfont"
+        assert open(f"{BASE}/mounts").read() == records    # nothing taken out
+        assert crc_file(f"{view}/SST-Roman.otf") == zlib.crc32(good)
+
+        # Ended outright, the font in: the tool leaves it as it is.
+        plugin.kill()
+        at = len(notes())
+        run = run_tool()
+        assert run.returncode == 0, (run.stdout, run.stderr)
+        assert ("the theme's font is still in the home screen. Restart the console before starting ps5-theme again."
+                in notes()[at:]), notes()[at:][-600:]
+        assert crc_file(f"{view}/SST-Roman.otf") == zlib.crc32(good)
+        assert [l for l in recorded_mounts() if l.endswith("/common/font")], recorded_mounts()
+
+        # The next copy carries on; once the home screen has exited, a stop works as before.
+        watched = log_text().count(f"watching ShellUI (pid {shellui.pid},")
+        S["plugin"] = Plugin()
+        wait_applied("stopfont")
+        end = time.time() + 10
+        while log_text().count(f"watching ShellUI (pid {shellui.pid},") == watched:
+            assert time.time() < end, log_text()[-1500:]
+            time.sleep(0.1)
+        shellui.kill()
+        shellui.wait()
+        shellui = None
+        end = time.time() + 15
+        while crc_file(f"{view}/SST-Roman.otf") != stock:
+            assert time.time() < end, ("the font is still in ShellUI's sandbox", log_text()[-1500:])
+            time.sleep(0.2)
+        at = len(notes())
+        run = run_tool()
+        assert run.returncode == 0, (run.stdout, run.stderr)
+        assert S["plugin"].proc.wait(30) == 0
+        assert "PS5 Themes stopped. Your theme stays on." in notes()[at:], notes()[at:][-600:]
+    finally:
+        if shellui:
+            shellui.kill()
+            shellui.wait()
+        if not S["plugin"].alive():
+            S["plugin"] = Plugin()
+        apply_and_wait("night")
+        subprocess.run(["umount", "-l", view])
+        clear_sandboxes()
+    assert call("DELETE", "/api/themes", {"id": "stopfont"})[0] == 200
+
+
 def t_stop_tool_keeps_the_theme():
     """ps5-theme-stop, for when the manager can't be reached: the plugin stops
     and its theme stays, except games' and apps' pictures, which must not stay
-    in the home screen's view without a copy running; the next copy carries on
-    and puts them back. A copy that was ended without stopping leaves them in:
+    in the home screen's view without a copy running, and ours in the system
+    apps' update folder /mnt/rnps, which kept the system from taking that
+    volume down at a restart; the next copy carries on and puts them back. A copy that was ended without stopping leaves them in:
     the tool, with nothing running, takes them out and says so."""
     stock, mine = zlib.crc32(png(64, 64, (0, 90, 200))), png(64, 64, (255, 0, 0))
     run_tool = lambda **env: subprocess.run([os.path.abspath(STOP_TOOL)], cwd="/", timeout=180, capture_output=True, text=True,
                                             env=dict(ENV, PS5THEME_TEST_NO_THREAD_NAMES="1", **env))
     pictures = lambda: [l for l in recorded_mounts() if "/user/appmeta/" in l]
+    rnps_file, rnps_mine = "/mnt/rnps/apps/NPXS40099/a.png", png(8, 8, (255, 0, 0))
+    in_rnps = lambda: [l for l in recorded_mounts() if l.startswith("/mnt/rnps/")]
     shell_view = "/mnt/sandbox/NPXS40087_000/user"
     icon = f"{shell_view}/appmeta/PPSA01234/icon0.png"   # what ShellUI reads
 
@@ -1515,6 +1767,7 @@ def t_stop_tool_keeps_the_theme():
     assert call("POST", "/api/themes", {"id": "keep", "name": "Keep"})[0] == 200
     assert put_file("keep", f"{GAME}/icon0.png", mine)[0] == 200
     assert put_file("keep", f"{HOME}/bg.png", S["bg"])[0] == 200
+    assert put_file("keep", rnps_file, rnps_mine)[0] == 200
     boxes, shell, again = [], None, log_text().count("is an overlay this version doesn't make")
     try:
         if not EMULATED:
@@ -1554,19 +1807,24 @@ def t_stop_tool_keeps_the_theme():
         old.proc.wait(10)
         assert old.proc.returncode == 0
         notes = open("/tmp/notifications.txt").read()[at:]
-        assert "PS5 Themes stopped: Your theme stays on. Start PS5 Themes again to change it." in notes, notes[-500:]
+        assert "PS5 Themes stopped. Your theme stays on. Start PS5 Themes again to change it." in notes, notes[-500:]
         assert notes.count("stopped") == 1, notes[-500:]   # said once, by the tool that asked
         assert "stopping on request: the theme stays" in log_text()
         assert "ps5-theme-stop asked this copy to stop" in log_text()
         assert crc_file(f"{HOME}/bg.png") == zlib.crc32(S["bg"])        # the theme stays
         wait_icon(stock)
         assert not pictures(), recorded_mounts()
+        assert not in_rnps() and crc_file(rnps_file) != zlib.crc32(rnps_mine), recorded_mounts()
 
         carried = log_text().count("carrying on with")
         S["plugin"] = Plugin()
         wait_icon(zlib.crc32(mine))                                      # put back
         assert log_text().count("carrying on with") == carried + 1
         assert bool(pictures()) == (not EMULATED)
+        end = time.time() + 15
+        while crc_file(rnps_file) != zlib.crc32(rnps_mine):
+            assert time.time() < end, ("/mnt/rnps not put back", recorded_mounts())
+            time.sleep(0.2)
 
         # Its web port not answering, and the console's clock set since it started (its start time moved by a
         # minute): still found by the pid it recorded, and stopped by its signal.
@@ -1588,7 +1846,7 @@ def t_stop_tool_keeps_the_theme():
         wait_icon(zlib.crc32(mine))
         run = run_tool()
         assert run.returncode == 0, (run.stdout, run.stderr)
-        assert "PS5 Themes isn't running: Start it to open the manager." in open("/tmp/notifications.txt").read()
+        assert "PS5 Themes isn't running. Start it to open the manager." in open("/tmp/notifications.txt").read()
         wait_icon(stock)
         assert not pictures(), recorded_mounts()
         assert crc_file(f"{HOME}/bg.png") == zlib.crc32(S["bg"])
@@ -4837,6 +5095,127 @@ def t_shellui_exit_releases_sandbox():
         call("DELETE", "/api/themes", {"id": "shellui"})
 
 
+def t_home_user_out_when_rest_begins():
+    """As the system begins closing the home screen (rest mode, turning off;
+    seconds before it exits), ours in its view of /user come out, and stay out
+    until it exits: taken out at its exit they weren't out in time, and on
+    2026-12-06 the system, unable to take that view down, removed empty folders
+    of the real /user through it. Ours in its other views stay until it exits.
+    A rest called off puts them back, but only once the home screen has
+    stayed up a while after: on the console it exited after the system had
+    gone into rest mode, when the flag may already be clear. Both places a game's icon is read from
+    go: its metadata (fake packages', and every game's) and its installation's
+    sce_sys (games and homebrew installed as folders). Ours in the system apps'
+    update folder /mnt/rnps go too, everywhere (its views in the home screen's
+    sandbox and another app's, and the folder itself): at a restart the system
+    couldn't take that volume down with them in (2026-12-07), and the plugin is
+    ended before the home screen exits. A folder of it that isn't there (no
+    update of that app downloaded) isn't counted as skipped."""
+    if EMULATED:
+        print("      (skipped: needs real mounts)", flush=True)
+        return
+    copy_program("/bin/sleep", "/tmp/SceShellUI")
+    flag = ENV["PS5THEME_TEST_SHELL_CLOSING"]
+    mine = png(64, 64, (255, 0, 0))
+    shell = None
+    box = "/mnt/sandbox/NPXS40087_000"
+    other = "/mnt/sandbox/NPXS40094_000"
+    rnps_file = "/mnt/rnps/apps/NPXS40099/a.png"
+    rnps_mine = png(8, 8, (255, 0, 0))
+    rnps_at = ["", box, other]
+    rnps_covered = lambda: all(crc_file(r + rnps_file) == zlib.crc32(rnps_mine) for r in rnps_at)
+    icon = f"{box}/user/appmeta/PPSA01234/icon0.png"
+    sys_icon = f"{box}{GAME_SYS}/icon0.png"
+    covered = lambda: crc_file(icon) == zlib.crc32(mine) and crc_file(sys_icon) == zlib.crc32(mine)
+    neither = lambda: crc_file(icon) != zlib.crc32(mine) and crc_file(sys_icon) != zlib.crc32(mine)
+    ours_in = lambda under: [l.split()[4] for l in open("/proc/self/mountinfo").read().splitlines()
+                             if l.split()[4].startswith(under + "/") and "/data/ps5-theme/" in l.split()[3]]
+    ours_rnps = lambda: [m for r in rnps_at for m in ours_in(r + "/mnt/rnps")]
+
+    def until(ok, secs, why):
+        end = time.time() + secs
+        while not ok():
+            assert time.time() < end, why
+            time.sleep(0.02)
+    try:
+        for sub in ("user", "system_ex", "mnt/rnps"):
+            system_view(box, sub)
+        system_view(other, "mnt/rnps")
+        shell = subprocess.Popen(["/tmp/SceShellUI", "600"])
+        assert call("POST", "/api/themes", {"id": "early", "name": "Early"})[0] == 200
+        assert put_file("early", rnps_file, rnps_mine)[0] == 200
+        assert put_file("early", f"{GAME}/icon0.png", mine)[0] == 200
+        assert put_file("early", f"{GAME_SYS}/icon0.png", mine)[0] == 200
+        assert put_file("early", f"{HOME}/bg.png", S["bg"])[0] == 200
+        apply_and_wait("early")
+        until(lambda: f"watching ShellUI (pid {shell.pid}, sandbox _000)" in log_text(), 5, "ShellUI was not watched")
+        until(covered, 3, "the game's icons were not covered")
+        until(rnps_covered, 3, ("/mnt/rnps was not covered everywhere", ours_rnps()))
+
+        write(flag, b"")                                    # the system begins closing it
+        until(lambda: not ours_in(f"{box}/user"), 1, ("ours still in its view of /user", ours_in(f"{box}/user")))
+        until(lambda: not ours_rnps(), 1, ("ours still in /mnt/rnps", ours_rnps()))
+        assert re.search(r"going into rest mode, restarting or turning off: \d+ overlay\(s\) taken out of the home "
+                         r"screen's view of /user in \d+ ms, and [3-9] out of /mnt/rnps", log_text()), log_text()[-1500:]
+        assert crc_file(f"{box}{HOME}/bg.png") == zlib.crc32(S["bg"]), "its other views were taken out too"
+        time.sleep(3)                                       # nothing goes back in meanwhile (the view watcher included)
+        assert not ours_in(f"{box}/user") and neither(), ours_in(f"{box}/user")
+        assert not ours_rnps(), ("put back into /mnt/rnps while the home screen closes", ours_rnps())
+        assert not [l for l in recorded_mounts() if l.startswith(f"{box}/user/") or "/mnt/rnps/" in l], recorded_mounts()
+
+        os.remove(flag)                                     # called off: covered again, once it stays up
+        time.sleep(0.7)
+        assert not ours_in(f"{box}/user"), "covered again as soon as the flag cleared"
+        until(covered, 5, "the game's icons were not covered again once rest mode was called off")
+        until(rnps_covered, 5, ("/mnt/rnps was not covered again once rest mode was called off", ours_rnps()))
+        assert "rest mode was called off" in log_text()
+
+        write(flag, b"")                                    # and this time it goes ahead
+        until(lambda: not ours_in(f"{box}/user"), 1, ("ours still in its view of /user", ours_in(f"{box}/user")))
+        until(lambda: not ours_rnps(), 1, ("ours still in /mnt/rnps", ours_rnps()))
+        os.remove(flag)                                     # the flag clears as the system goes into rest mode,
+        time.sleep(0.7)                                     # and the home screen exits after
+        assert not ours_in(f"{box}/user"), ("covered again just before the home screen exited", ours_in(f"{box}/user"))
+        shell.kill()
+        shell.wait()
+        shell = None
+        until(lambda: not ours_in(box), 1, ("ours still in the closed sandbox", ours_in(box)))
+        for sub in ("mnt/rnps", "user", "system_ex"):
+            assert subprocess.run(["umount", f"{box}/{sub}"]).returncode == 0, f"the launcher couldn't take down {sub}"
+        time.sleep(1)                                       # until the next home screen runs, still out
+        assert not ours_rnps(), ("put back into /mnt/rnps before the next home screen ran", ours_rnps())
+        box = next_shellui_box()                            # the next one runs (rest mode): covered again,
+        for sub in ("user", "system_ex", "mnt/rnps"):       # the other app's sandbox too (it stays up across a rest)
+            system_view(box, sub)
+        rnps_at[1] = box
+        shell = start_shellui()
+        until(rnps_covered, 5, ("/mnt/rnps was not covered again once the next home screen ran", ours_rnps()))
+        close_shellui(shell)
+        shell = None
+
+        # No update of that app downloaded: its folder isn't there, and nothing is skipped.
+        clear_sandboxes()
+        assert call("POST", "/api/apply", {"id": "none"})[0] == 200   # (ours off that folder, to move it away)
+        wait_applied("")
+        os.rename("/mnt/rnps/apps/NPXS40099", "/mnt/rnps/apps.NPXS40099")
+        try:
+            apply_and_wait("early")
+            res = status()["result"]
+            assert "applied:" in res and "partly" not in res, res
+            assert "not there now (no downloaded update of that system app on this console): /mnt/rnps/apps/NPXS40099" in log_text()
+        finally:
+            os.rename("/mnt/rnps/apps.NPXS40099", "/mnt/rnps/apps/NPXS40099")
+    finally:
+        if os.path.exists(flag):
+            os.remove(flag)
+        if shell:
+            shell.kill()
+            shell.wait()
+        apply_and_wait("night")
+        clear_sandboxes()
+        call("DELETE", "/api/themes", {"id": "early"})
+
+
 def t_rests_in_a_row_keep_the_theme():
     """Rests one after another, as quickly as a person can (30 s apart on the console, 1.87): each closes a home
     screen that was up, and the next starts in a new sandbox. Three within a minute were taken for a crash loop, and
@@ -4852,31 +5231,7 @@ def t_rests_in_a_row_keep_the_theme():
     ours_in = lambda box: [l.split()[4] for l in open("/proc/self/mountinfo").read().splitlines()
                            if l.split()[4].startswith(box + "/") and "/data/ps5-theme/" in l.split()[3]]
 
-    def view(box):
-        os.makedirs(f"{box}/system_ex", exist_ok=True)
-        subprocess.run(["mount", "--bind", "/system_ex", f"{box}/system_ex"], check=True)
-        return box
-
-    def covered(box):
-        end = time.time() + 5
-        while crc_file(f"{box}{HOME}/bg.png") != zlib.crc32(S["bg"]):   # watched, covered: its sandbox counted
-            assert time.time() < end, ("the view was not covered", box, log_text()[-1500:])
-            time.sleep(0.02)
-
-    def close(shell):
-        mark = len(log_text())
-        shell.kill()
-        shell.wait()
-        end = time.time() + 5
-        while "ShellUI exited:" not in log_text()[mark:]:
-            assert time.time() < end, "the home screen's exit was not seen"
-            time.sleep(0.02)
-        return log_text()[mark:]
-
-    def launcher(box):   # the system takes a closed sandbox down, newest view first; one in use stays up
-        for point in reversed([l.split()[4] for l in open("/proc/self/mountinfo").read().splitlines()]):
-            if point.startswith(box + "/"):
-                subprocess.run(["umount", point], capture_output=True)
+    view, covered, close, launcher = system_view, wait_covered, close_shellui, take_down
 
     shell = None
     apply_and_wait("night")
@@ -4945,6 +5300,181 @@ def t_rests_in_a_row_keep_the_theme():
         if was:
             apply_and_wait(was)
 
+
+def t_sandbox_names_come_back():
+    """13.42 gives a sandbox's name again once the old one is gone. After a rest on 2026-11-06 the two apps that close
+    with the home screen came back as NPXS40101_000 and NPXS40102_000, and 1.91 left them without the theme (it took
+    any number not above one that had closed for an old sandbox), and called their views leftovers. The home screen
+    can take a number lower than its last, which 1.91 wouldn't have watched (it took the highest). Each is a new
+    sandbox, covered once its home screen runs; and home screens that close as they start, again and again under one
+    name, are still a crash loop."""
+    if EMULATED:
+        print("      (skipped: needs real mounts)", flush=True)
+        return
+    copy_program("/bin/sleep", "/tmp/SceShellUI")
+    was = status()["applied"]
+    home = "/mnt/sandbox/NPXS40087_"
+    apps = [f"/mnt/sandbox/{app}_000" for app in ("NPXS40101", "NPXS40102")]
+    shell = None
+
+    def start(box):   # the system builds the home screen's sandbox, then starts it; the two apps' come after
+        shell = subprocess.Popen(["/tmp/SceShellUI", "600"])
+        end = time.time() + 10
+        while f"watching ShellUI (pid {shell.pid}, sandbox _{box[-3:]})" not in log_text():
+            assert time.time() < end, ("not watched in its sandbox", box, log_text()[-1500:])
+            time.sleep(0.02)
+        wait_covered(box)
+        return shell, time.time()
+
+    def rest(shell, started, box):   # up long enough: a rest; the system takes the three sandboxes down
+        time.sleep(max(0, 2.3 - (time.time() - started)))
+        said = close_shellui(shell)
+        assert re.search(rf"taken out of its sandbox NPXS40087_{box[-3:]} and of NPXS40101_000, NPXS40102_000 "
+                         r"\(closing with it\)", said), said
+        for b in [box] + apps:
+            take_down(b)
+
+    apply_and_wait("night")
+    S["plugin"].term()
+    # up 2 s: rest mode; what the system left, looked at 3 s after (once the apps' sandboxes are made again)
+    S["plugin"] = Plugin(env={"PS5THEME_TEST_CRASH_WINDOWS": "60,600,2,3"})
+    try:
+        wait_applied("night")
+        assert next_shellui_box() == f"{home}000", next_shellui_box()
+        mark = len(log_text())
+        first = system_view(f"{home}000")
+        shell, started = start(first)
+        for b in apps:
+            wait_covered(system_view(b))
+        rest(shell, started, first)
+
+        # The next home screen in _001, and the two apps under their old names: new sandboxes, covered.
+        second = system_view(f"{home}001")
+        shell, started = start(second)
+        for b in apps:
+            system_view(b)
+        for b in apps:
+            wait_covered(b)
+        end = time.time() + 6
+        want = ("3 s after the home screen exited, the system had taken down the sandboxes that closed with it "
+                "(NPXS40087_000, NPXS40101_000, NPXS40102_000); made again under the same name since: "
+                "NPXS40101_000, NPXS40102_000\n")
+        while want not in log_text()[mark:]:
+            assert time.time() < end, (want, log_text()[mark:][-1500:])
+            time.sleep(0.1)
+
+        # The next in _000 again, lower than its last: it is the one watched, and covered.
+        rest(shell, started, second)
+        third = system_view(f"{home}000")
+        shell, started = start(third)
+        for b in apps:
+            wait_covered(system_view(b))
+        assert status()["applied"] == "night"
+
+        # Home screens that close as they start, each in _001 again: the third restart within the minute takes the
+        # theme down, as when the numbers grew.
+        rest(shell, started, third)
+        mark = len(log_text())
+        for n in range(3):
+            box = system_view(f"{home}001")
+            shell = subprocess.Popen(["/tmp/SceShellUI", "600"])
+            if n == 2:
+                break
+            end = time.time() + 10
+            while f"watching ShellUI (pid {shell.pid}," not in log_text():
+                assert time.time() < end, "not watched"
+                time.sleep(0.02)
+            wait_covered(box)
+            close_shellui(shell)
+            shell = None
+            take_down(box)
+        end = time.time() + 10
+        while status()["applied"]:
+            assert time.time() < end, ("the crash loop was not caught", log_text()[-1500:])
+            time.sleep(0.1)
+        assert "the system app NPXS40087 restarted 3 times within 60 s" in log_text()[mark:], log_text()[mark:][-1500:]
+    finally:
+        if shell:
+            shell.kill()
+            shell.wait()
+        clear_sandboxes()
+        if was:
+            apply_and_wait(was)
+
+
+def t_other_mounts_in_closed_sandboxes():
+    """Another payload on the console mounts /user/data into every sandbox folder it finds, closed ones included: on
+    2026-11-08 it mounted into the home screen's closed sandbox _000 after the running one, _001, had been built. 1.94
+    took that for a new sandbox under the old name, and 1.95, taking over from the table alone, for the home screen's:
+    it took the theme down to apply it again, and left two overlays in use in the real one as that closed. A sandbox is
+    as new as the mount of its app's own folder (app0), which the system makes as it builds it; mounts made since into
+    a closed one change nothing."""
+    if EMULATED:
+        print("      (skipped: needs real mounts)", flush=True)
+        return
+    copy_program("/bin/sleep", "/tmp/SceShellUI")
+    was = status()["applied"]
+    home = "/mnt/sandbox/NPXS40087_"
+    windows = {"PS5THEME_TEST_CRASH_WINDOWS": "60,600,2,3"}   # up 2 s: rest mode
+    for d in ("/tmp/apps/NPXS40087", "/tmp/other-data"):
+        os.makedirs(d, exist_ok=True)
+    shell = None
+
+    def build(box):   # as the system: the app's own folder, then the views
+        os.makedirs(f"{box}/app0", exist_ok=True)
+        subprocess.run(["mount", "--bind", "/tmp/apps/NPXS40087", f"{box}/app0"], check=True)
+        return system_view(box)
+
+    def watched(shell, box, since):
+        end = time.time() + 10
+        while f"watching ShellUI (pid {shell.pid}, sandbox _{box[-3:]})" not in log_text()[since:]:
+            assert time.time() < end, ("not watched in its sandbox", box, log_text()[since:][-1500:])
+            time.sleep(0.02)
+
+    apply_and_wait("night")
+    S["plugin"].term()
+    S["plugin"] = Plugin(env=windows)
+    try:
+        wait_applied("night")
+        assert next_shellui_box() == f"{home}000", next_shellui_box()
+        first = build(f"{home}000")
+        left = f"{first}/sce_sbx/001"   # a view the system leaves up after a rest, as its fonts' on 13.42
+        os.makedirs(left, exist_ok=True)
+        subprocess.run(["mount", "--bind", "/tmp/apps/NPXS40087", left], check=True)
+        shell = subprocess.Popen(["/tmp/SceShellUI", "600"])
+        watched(shell, first, 0)
+        wait_covered(first)
+        time.sleep(2.3)
+        close_shellui(shell)
+        for point in reversed([l.split()[4] for l in open("/proc/self/mountinfo").read().splitlines()]):
+            if point.startswith(first + "/") and point != left:
+                subprocess.run(["umount", point], capture_output=True)
+        second = build(f"{home}001")
+        mark = len(log_text())
+        shell = subprocess.Popen(["/tmp/SceShellUI", "600"])
+        watched(shell, second, mark)
+        wait_covered(second)
+        # The other payload, into the closed one's folder.
+        os.makedirs(f"{first}/data", exist_ok=True)
+        subprocess.run(["mount", "--bind", "/tmp/other-data", f"{first}/data"], check=True)
+        time.sleep(2)
+        assert "NPXS40087_000/: a new sandbox" not in log_text()[mark:], log_text()[mark:][-1500:]
+        # A new copy, from the table alone: the home screen's sandbox is _001, and the theme carries on.
+        S["plugin"].term()
+        mark = len(log_text())
+        S["plugin"] = Plugin(env=windows)
+        watched(shell, second, mark)
+        wait_applied("night")
+        said = log_text()[mark:]
+        assert "carrying on with" in said and "applying again" not in said, said[-2000:]
+        wait_covered(second)
+    finally:
+        if shell:
+            shell.kill()
+            shell.wait()
+        clear_sandboxes()
+        if was:
+            apply_and_wait(was)
 
 def t_overlays_come_out_newest_view_first():
     """When the home screen exits, the system takes its sandbox down newest view first, and a view with one of ours
@@ -5433,9 +5963,9 @@ TESTS = [t_startup, t_ui_and_icon_served, t_mutations_need_token, t_create_theme
          t_upload_is_verified, t_apply_verifies_and_is_read_only, t_reapply_picks_up_edits,
          t_stock_mirror_and_linked_staging, t_stage_folders_reused_without_links,
          t_firmware_mismatch_is_refused, t_delete_rules, t_concurrent_requests_during_apply,
-         t_restore_stock_cleans_up, t_overlays_reach_system_views, t_crash_loop_takes_theme_down, t_busy_overlay_is_never_forced, t_recovers_after_hard_kill, t_update_from_payload_manager, t_update_from_plain_elf, t_update_hands_over, t_update_at_boot, t_web_comes_back_after_rest_mode, t_takeover_when_web_is_down, t_stop_tool_keeps_the_theme, t_failed_write_closes_its_file, t_survives_malformed_and_abusive_requests,
+         t_restore_stock_cleans_up, t_overlays_reach_system_views, t_crash_loop_takes_theme_down, t_busy_overlay_is_never_forced, t_recovers_after_hard_kill, t_update_from_payload_manager, t_update_from_plain_elf, t_update_hands_over, t_update_at_boot, t_web_comes_back_after_rest_mode, t_takeover_when_web_is_down, t_stop_tool_keeps_the_theme, t_installed_stop_tools_kept_current, t_exits_put_the_root_back, t_stop_tool_output_closed, t_no_stop_while_the_home_screen_has_the_font, t_failed_write_closes_its_file, t_survives_malformed_and_abusive_requests,
          t_slow_clients_do_not_block_others, t_deep_folders_are_not_walked, t_nothing_deleted_under_a_mount, t_pictures_are_revalidated, t_log_rotates, t_media_policy, t_svg_subset, t_who_can_open_the_manager, t_settings_for_everyday, t_music, t_music_playlist, t_theme_choices, t_settings_and_duplicate, t_mix_and_match, t_writes_from_many_threads_stay_whole, t_every_combination_holds, t_status_keeps_its_walk, t_storage_reserve, t_console_pictures, t_icon_style_for_titles_installed_later, t_themes_of_many_folders, t_preview_pictures, t_save_and_discard, t_save_applies_only_when_needed, t_discard_applies_only_when_needed, t_discard_cut_off_is_put_back, t_cut_off_uploads_are_not_theme_files,
-         t_home_background_textures, t_interface_pictures, t_title_pictures, t_fonts, t_bc7_keeps_transparency, t_page_writes_the_consoles_zstd_frames, t_page_builds_playlists, t_page_tells_styled_icons, t_page_reads_the_home_rows, t_page_draws_the_control_center, t_page_bleeds_colour_into_clear_pixels, t_page_places_textures_against_their_edge, t_texture_sources, t_appearance_textures, t_shellui_exit_releases_sandbox, t_rests_in_a_row_keep_the_theme, t_overlays_come_out_newest_view_first, t_shellui_guard_holds_up, t_crash_takes_overlays_out_of_shellui, t_shellui_exits_during_apply, t_title_where, t_watch_files, t_home_music_at9, t_long_mount_paths_use_parent_folder, t_system_is_byte_identical_afterwards, t_crash_is_reported_and_recovered,
+         t_home_background_textures, t_interface_pictures, t_title_pictures, t_fonts, t_bc7_keeps_transparency, t_page_writes_the_consoles_zstd_frames, t_page_builds_playlists, t_page_tells_styled_icons, t_page_reads_the_home_rows, t_page_draws_the_control_center, t_page_bleeds_colour_into_clear_pixels, t_page_places_textures_against_their_edge, t_texture_sources, t_appearance_textures, t_shellui_exit_releases_sandbox, t_home_user_out_when_rest_begins, t_rests_in_a_row_keep_the_theme, t_sandbox_names_come_back, t_other_mounts_in_closed_sandboxes, t_overlays_come_out_newest_view_first, t_shellui_guard_holds_up, t_crash_takes_overlays_out_of_shellui, t_shellui_exits_during_apply, t_title_where, t_watch_files, t_home_music_at9, t_long_mount_paths_use_parent_folder, t_system_is_byte_identical_afterwards, t_crash_is_reported_and_recovered,
          t_privilege_failure_exits_cleanly]
 
 

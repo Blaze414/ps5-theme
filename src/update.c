@@ -121,6 +121,8 @@ void request_stop(void) { atomic_store(&stop_flag, 1); }
 
 int stop_requested(void) { return atomic_load(&stop_flag); }
 
+void stop_declined(void) { atomic_store(&stop_flag, 0); }
+
 
 /* For another program to find this copy (running_copy): its pid and start
    time, written once it holds the lock. */
@@ -184,18 +186,19 @@ find_bytes(const uint8_t *hay, size_t n, const char *needle, size_t m) {
 }
 
 
-/* The version in the marker of a ps5-theme program in memory (an ELF), or -1. */
+/* The version in `marker` of a program in memory (an ELF), or -1. */
 static int
-marker_version(const uint8_t *buf, size_t n) {
+marked_version(const uint8_t *buf, size_t n, const char *marker) {
   int version = -1;
+  size_t mlen = strlen(marker);
   if(n <= 64 || memcmp(buf, "\x7f" "ELF", 4)) return -1;
   /* The prefix also appears on its own (it is what this code searches
      for): only "<prefix>x.xx:<title ID>" counts. */
   size_t from = 0;
   while(version < 0 && from < n) {
-    const uint8_t *m = find_bytes(buf + from, n - from, MARKER, sizeof(MARKER) - 1);
+    const uint8_t *m = find_bytes(buf + from, n - from, marker, mlen);
     if(!m) break;
-    size_t at = (size_t)(m - buf) + sizeof(MARKER) - 1;
+    size_t at = (size_t)(m - buf) + mlen;
     from = at;
     if(at + 5 + sizeof(TITLE_ID) <= n && buf[at + 4] == ':' && !memcmp(buf + at + 5, TITLE_ID, sizeof(TITLE_ID))) {
       char v[5];
@@ -205,6 +208,12 @@ marker_version(const uint8_t *buf, size_t n) {
     }
   }
   return version;
+}
+
+/* The version in the marker of a ps5-theme program in memory (an ELF), or -1. */
+static int
+marker_version(const uint8_t *buf, size_t n) {
+  return marked_version(buf, n, MARKER);
 }
 
 
@@ -551,6 +560,98 @@ refresh_installed(void) {
 }
 
 
+/* ---- the stop tool ----
+   Each build carries the ps5-theme-stop of its own version (tools/stop, built first), and puts it in place of an
+   older one installed where the console starts payloads from, when it brings its own installed copies up to date:
+   a stop tool made for an older plugin is never left beside a newer one (on 2026-11-06 PS5 Payload Manager still had
+   one from 2026-10-29 next to 1.91). Only a file that is ps5-theme-stop is changed: by its marker, or, from before
+   1.93 (none), its own log prefix and the plugin's lock file in one program that isn't the plugin. */
+__asm__(
+  ".section .rodata\n"
+  ".balign 16\n"
+  ".global stop_tool, stop_tool_end\n"
+  "stop_tool:\n"
+  ".incbin \"" STOP_EMBED "\"\n"
+  "stop_tool_end:\n"
+  ".previous\n"
+);
+extern const uint8_t stop_tool[], stop_tool_end[];
+
+#define STOP_MAX_BYTES (8u << 20)
+
+/* The version of ps5-theme-stop in memory: its marker; 0 for one from before 1.93; -1 if it isn't the stop tool
+   (the plugin carries one inside it, so a program with the plugin's own marker never is). */
+static int
+stop_version(const uint8_t *buf, size_t n) {
+  if(n <= 64 || memcmp(buf, "\x7f" "ELF", 4) || marker_version(buf, n) >= 0) return -1;
+  int v = marked_version(buf, n, STOP_MARKER);
+  if(v >= 0) return v;
+  static const char prefix[] = "[ps5-theme-stop] ";
+  return find_bytes(buf, n, prefix, sizeof(prefix) - 1) && find_bytes(buf, n, INSTANCE_LOCK, sizeof(INSTANCE_LOCK)) ? 0 : -1;
+}
+
+typedef struct { int carried, count; char path[MAX_INSTALLED][PATH_MAX]; } stops_t;
+
+/* Each copy of ps5-theme-stop older than the one carried, directly in `dirpath`. */
+static void
+note_old_stops(const char *dirpath, void *ctx) {
+  stops_t *s = ctx;
+  DIR *dir = opendir(dirpath);
+  if(!dir) return;
+  struct dirent *e;
+  while((e = readdir(dir)) && s->count < MAX_INSTALLED) {
+    size_t len = strlen(e->d_name);
+    char path[PATH_MAX];
+    struct stat st;
+    if(len <= 4 || strcmp(e->d_name + len - 4, ".elf") || snprintf(path, sizeof(path), "%s/%s", dirpath, e->d_name) >= (int)sizeof(path) ||
+       lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_size <= 64 || (uint64_t)st.st_size > STOP_MAX_BYTES) continue;
+    uint8_t *buf = malloc(st.st_size);
+    int fd = buf ? open(path, O_RDONLY) : -1;
+    int v = fd >= 0 && read(fd, buf, st.st_size) == st.st_size ? stop_version(buf, (size_t)st.st_size) : -1;
+    if(fd >= 0) close(fd);
+    free(buf);
+    if(v >= 0 && v < s->carried) snprintf(s->path[s->count++], PATH_MAX, "%s", path);
+  }
+  closedir(dir);
+}
+
+/* What a replacement must be before it is put in place: the stop tool carried, byte for byte. */
+static int
+stop_copy_ok(const char *tmp) {
+  size_t len = (size_t)(stop_tool_end - stop_tool);
+  struct stat st;
+  uint8_t *buf = NULL;
+  int fd = open(tmp, O_RDONLY);
+  int ok = fd >= 0 && !fstat(fd, &st) && (size_t)st.st_size == len && (buf = malloc(len)) &&
+           read(fd, buf, len) == (ssize_t)len && !memcmp(buf, stop_tool, len);
+  if(fd >= 0) close(fd);
+  free(buf);
+  return ok;
+}
+
+/* The installed copies of ps5-theme-stop older than the one carried: it goes in their place. */
+static void
+refresh_stop_tools(void) {
+  static stops_t old;
+  size_t len = (size_t)(stop_tool_end - stop_tool);
+  old.carried = stop_version(stop_tool, len);
+  old.count = 0;
+  if(old.carried <= 0) {
+    log_err("update: the stop tool this copy carries has no version; installed ones are left as they are");
+    return;
+  }
+  for(size_t i = 0; i < sizeof(installed_dirs) / sizeof(*installed_dirs); i++) note_old_stops(installed_dirs[i], &old);
+  each_pm_folder(note_old_stops, &old);
+  for(int i = 0; i < old.count; i++) {
+    if(!fs_replace_payload(old.path[i], stop_tool, len, stop_copy_ok)) {
+      log_msg("update: %s is now ps5-theme-stop %d.%02d, to match the plugin", old.path[i], old.carried / 100, old.carried % 100);
+    } else {
+      log_err("update: could not put ps5-theme-stop %d.%02d in place of %s", old.carried / 100, old.carried % 100, old.path[i]);
+    }
+  }
+}
+
+
 /* UPDATE_DIR is only a drop box: a copy of ps5-theme there that isn't newer
    than this one has done its job (this copy came from it, or it is older), so
    it goes, once nothing has written to it for TIDY_SECONDS (not one still
@@ -597,6 +698,7 @@ update_check(void) {
   static int tries = 5, installed_current;
   if(tries > 0) {
     installed_current = refresh_installed();
+    refresh_stop_tools();   /* (what it couldn't replace, it tries again with these) */
     tries = installed_current ? 0 : tries - 1;
   }
   if(installed_current) tidy_update_dir();     /* its copy may still be what brings this version back after a restart */
@@ -632,6 +734,7 @@ update_check(void) {
   tried_at = mono_seconds();
 
   log_msg("update: found ps5-theme %d.%02d in %s, starting it", best_version / 100, best_version % 100, best_path);
+  log_sync();
   int started = start_elf(best_path, best_offset, best_size, best_version);
   if(started == -2) return 0;   /* (said in the log; tried again once the file changes) */
   if(started) {

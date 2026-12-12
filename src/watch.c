@@ -61,7 +61,8 @@ watch_waiting(const char *on, long long now) {
 
 static struct {
   char   title[16];
-  int    instance;                /* the newest sandbox seen, e.g. 2 for _002 */
+  int    instance;                /* its sandbox when last seen, e.g. 2 for _002 */
+  unsigned closed;                /* how often that name had closed then (sandbox_closings) */
   time_t at[CRASH_SLOW_RESTARTS]; /* the latest restarts, newest first */
   int    restarts;
   unsigned ups;                   /* shellui_up_exits() at its last restart */
@@ -73,9 +74,10 @@ static char crash_app[16];        /* the app that kept restarting (main thread) 
 static int crash_count, crash_window;   /* how often, within how many seconds */
 static int crash_fast_window = CRASH_WINDOW, crash_slow_window = CRASH_SLOW_WINDOW;
 
-/* Note a view of a sandbox (/mnt/sandbox/<title>_<instance>/...). 1 if its
-   app has now restarted too often. Every sandbox of an app at the first look
-   that finds it sets its baseline, the newest of them. */
+/* Note a view of a sandbox (/mnt/sandbox/<title>_<instance>/...), of the app's running one (plan_jobs). 1 if its
+   app has now restarted too often. A restart is a sandbox other than the one seen last, or the same name closed and
+   made again since: 13.42 gives a name again once its sandbox is gone, so the number may go down, or stay. The first
+   look that finds an app sets its baseline. */
 static int
 note_view(const char *on, time_t now) {
   static const char prefix[] = "/mnt/sandbox/";
@@ -83,6 +85,9 @@ note_view(const char *on, time_t now) {
   const char *t = on + sizeof(prefix) - 1, *us = strchr(t, '_'), *slash = us ? strchr(us, '/') : NULL;
   if(!us || !slash || us == t || us - t >= 16 || slash - us < 2) return 0;
   int instance = atoi(us + 1);
+  char box[64];
+  snprintf(box, sizeof(box), "%.*s/", (int)(slash - on), on);
+  unsigned closed = sandbox_closings(box);
   int k = 0;
   while(k < napps_seen && (strncmp(apps_seen[k].title, t, us - t) || apps_seen[k].title[us - t])) k++;
   if(k == napps_seen) {
@@ -90,17 +95,17 @@ note_view(const char *on, time_t now) {
     memset(&apps_seen[k], 0, sizeof(apps_seen[k]));
     memcpy(apps_seen[k].title, t, us - t);
     apps_seen[k].instance = instance;
+    apps_seen[k].closed = closed;
     apps_seen[k].first_look = looks;
     apps_seen[k].ups = shellui_up_exits();
     napps_seen++;
     return 0;
   }
-  if(instance <= apps_seen[k].instance) return 0;
-  if(apps_seen[k].first_look == looks) {
-    apps_seen[k].instance = instance;
-    return 0;
-  }
+  if(instance == apps_seen[k].instance && closed == apps_seen[k].closed) return 0;
+  int first = apps_seen[k].first_look == looks;
   apps_seen[k].instance = instance;
+  apps_seen[k].closed = closed;
+  if(first) return 0;
   unsigned ups = shellui_up_exits();
   if(ups != apps_seen[k].ups) {   /* a home screen was up and closed since: rest mode, a new count */
     apps_seen[k].ups = ups;

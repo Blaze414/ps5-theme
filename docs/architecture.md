@@ -115,7 +115,13 @@ overlay list after the guard took some out; cover new sandbox views; wait.
 
 **Hand-over:** a newer copy asks over `/api/handoff` (from the console only), with its pid. The running copy finishes
 what it is doing, checks that copy still exists, and exits leaving every overlay in place; the new copy takes the lock
-and carries on with them. **Stop** is the same, but the home screen's games' and apps' pictures come out first.
+and carries on with them. **Stop** is the same, but the home screen's games' and apps' pictures, and ours in the system apps' update folder
+(`/mnt/rnps`), come out first.
+
+**Every exit** puts the process's own root and jail folders back as its last step (`plat_leave`, since 1.94): the
+privileges step points them at the console's root by writing the kernel's table, which takes no reference, and the
+kernel releases what they point at as a process exits (see
+[Challenges](challenges.md#a-panic-at-the-fourth-exit)). The stop tool does the same.
 
 ## Applying a theme
 
@@ -188,7 +194,7 @@ atomics. ThreadSanitizer runs the whole suite on every push.
 | What | What happens |
 |---|---|
 | The plugin crashes | the crash handler takes the theme's overlays out of the home screen's sandbox, writes a report; the next start carries on |
-| It is killed outright | overlays stay; the next start carries on with them or takes them down and applies again |
+| It is killed outright | overlays stay; the next start carries on with them or takes them down and applies again; its root folder can't be put back, so after a few of these, restart the console |
 | Power loss | overlays go with it; the next start applies the chosen theme; a half-written record line is ignored; a Discard cut off is put right |
 | The home screen keeps crashing | 3 restarts in 60 s, or 5 in 10 minutes: the theme is taken down and not put back at the next start |
 | An overlay is in use | never forced; the next one goes on top; it comes off once free |

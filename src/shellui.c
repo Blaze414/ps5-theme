@@ -5,13 +5,17 @@
 
    The rules, each found on a console (see docs/challenges.md):
    - nothing goes into the home screen's sandbox until its process runs and is watched;
+   - ours in its views of /user come out as soon as the system begins closing it (rest mode, restarting, turning off),
+     seconds before its process exits, and stay out until the next one runs (or the rest is called off): taken out
+     at its exit, they weren't out in time at any rest from 2026-12-04 to 12-06 (take_out_early); so do ours in the
+     system apps' update folder /mnt/rnps, wherever they are (2.00);
    - everything of ours comes out of that sandbox as the process begins to exit, before the system takes the sandbox
      down (an overlay left there stopped every app from starting, 1.44; on 2026-11-04 the system removed empty
      folders of the real /user through a view of it that an overlay of ours kept it from taking down), and out of
      the sandboxes of the apps that close with it, in the order the system takes their views down (1.89);
    - from that exit until the next home screen is watched, nothing goes into any sandbox (two apps' views covered as
      the system made them kept the console from waking, 1.79);
-   - a sandbox whose app has exited is never covered again.
+   - a sandbox whose app has exited is never covered again, until the system makes a new one under its name.
 
    Shared with the main thread through atomics only, and one small list under its own lock (dead_lock). */
 
@@ -41,6 +45,7 @@ static atomic_int shellui_seen;     /* found at least once (for the apply's hint
 static atomic_int watched_box = -1;
 static atomic_int guard_hunting;    /* ShellUI exited moments ago: its successor is looked for, and covered, at once */
 static atomic_int shellui_between;  /* from ShellUI's exit until the next one is watched: no sandbox is touched */
+static atomic_int home_closing;     /* the system began closing the watched one: nothing goes into its /user views */
 
 static atomic_int guard_looked;     /* the guard's first look is done */
 static atomic_int records_stale;    /* the guard took overlays out: the main thread tidies the records */
@@ -54,10 +59,19 @@ static atomic_uint up_exits;
    goes into rest mode or wakes): then nothing goes into any app's sandbox. The system builds the next home screen's
    sandbox and those of the apps that start with it meanwhile, and on 13.42 the next home screen never started, so
    the console couldn't wake, after the plugin covered two such apps' views just as they were made (1.79). Their views
-   are covered once the new home screen runs (the guard asks for that). */
+   are covered once the new home screen runs (the guard asks for that). Also 1 for closing_held. */
 int
 restart_hold(const char *on) {
-  return !strncmp(on, "/mnt/sandbox/", 13) && atomic_load(&shellui_between);
+  return (!strncmp(on, "/mnt/sandbox/", 13) && atomic_load(&shellui_between)) || closing_held(on);
+}
+
+/* From when the system begins closing the home screen until the next one is watched (or the rest is called off), 1 for
+   its views of /user (in_home_user) and for /mnt/rnps anywhere (rnps_mount_point): nothing of ours goes in there (see
+   take_out_early). */
+static int in_home_user(const char *on);
+int
+closing_held(const char *on) {
+  return atomic_load(&home_closing) && (in_home_user(on) || rnps_mount_point(on));
 }
 
 /* Is `on` in a ShellUI sandbox other than the one whose process the guard is watching? Nothing of ours goes into
@@ -75,13 +89,26 @@ shellui_box_unwatched(const char *on) {
 }
 
 
-/* Sandboxes (/mnt/sandbox/<app>_<n>/) whose app has exited: never covered
-   again, nor any older one of the app, so the launcher's teardown of them
-   finds nothing of ours (see shellui_guard). Marked by the guard thread,
-   read by both. */
+/* Sandboxes (/mnt/sandbox/<app>_<n>/) whose app has exited: nothing of ours goes in again, so the launcher's teardown
+   of them finds nothing of ours (see shellui_guard). 13.42 gives a name to a new sandbox once the old one under it is
+   gone: on 2026-11-06 the two apps that close with the home screen came back as NPXS40101_000 and NPXS40102_000 after
+   each rest, and the home screen could take a number lower than its last. So a name is closed only until its old
+   sandbox is gone or a new one is made under it (sandboxes_reborn), and the number says nothing of which is newer:
+   the mount table does, as it lists mounts in the order they were made. The older sandboxes of the same apps that
+   the system left up are closed with it, as they would otherwise be the newest once it is gone. Marked by the guard
+   thread, read by all. */
 static pthread_mutex_t dead_lock = PTHREAD_MUTEX_INITIALIZER;
-static char dead_sandboxes[32][40];
-static int ndead, dead_next;
+static struct {
+  char box[40];
+  unsigned seq;   /* which closing it was (dead_seq) */
+  unsigned gen;   /* watch_gen then: a home screen watched since has a higher one */
+} dead[128];
+static int ndead;
+static unsigned dead_seq;
+static struct { char box[40]; unsigned times; } closings[64];   /* how often each name closed (the crash check) */
+static int nclosings, closings_next;
+/* Home screens watched (one more for each), and the sandbox of the latest, set together by the guard thread. */
+static atomic_uint watch_gen;
 
 /* The sandbox a mount point is in, "/mnt/sandbox/<app>_<n>/" written to
    `out`; 0 if it is in none. */
@@ -94,67 +121,151 @@ sandbox_of(const char *on, char *out, size_t size) {
   return snprintf(out, size, "%.*s/", (int)(slash - on), on) < (int)size;
 }
 
+/* Guard thread: `box` closed (its app exited: counted, for the crash check), or an older one left up. The oldest goes
+   when the list is full. */
 static void
-sandbox_mark_dead(const char *box) {
+sandbox_mark_dead(const char *box, int exited) {
   pthread_mutex_lock(&dead_lock);
-  snprintf(dead_sandboxes[dead_next], sizeof(dead_sandboxes[0]), "%s", box);
-  dead_next = (dead_next + 1) % 32;
-  if(ndead < 32) ndead++;
+  int i = 0;
+  while(i < ndead && strcmp(dead[i].box, box)) i++;
+  if(i == ndead) {
+    if(ndead == (int)(sizeof(dead) / sizeof(*dead))) memmove(dead, dead + 1, sizeof(dead) - sizeof(*dead)), ndead--, i--;
+    snprintf(dead[ndead].box, sizeof(dead[0].box), "%s", box);
+    ndead++;
+  }
+  dead[i].seq = ++dead_seq;
+  dead[i].gen = atomic_load(&watch_gen);
+  if(!exited) {
+    pthread_mutex_unlock(&dead_lock);
+    return;
+  }
+  int c = 0;
+  while(c < nclosings && strcmp(closings[c].box, box)) c++;
+  if(c == nclosings) {
+    c = closings_next;
+    closings_next = (closings_next + 1) % (int)(sizeof(closings) / sizeof(*closings));
+    if(nclosings < (int)(sizeof(closings) / sizeof(*closings))) nclosings++;
+    snprintf(closings[c].box, sizeof(closings[0].box), "%s", box);
+    closings[c].times = 0;
+  }
+  closings[c].times++;
   pthread_mutex_unlock(&dead_lock);
 }
 
-/* Is `on` in a sandbox not newer than one whose app was seen exiting? */
+/* Is `on` in a sandbox whose app was seen exiting, and that the system hasn't made again since? */
 int
 sandbox_closed(const char *on) {
   char box[64];
   int closed = 0;
   if(!sandbox_of(on, box, sizeof(box))) return 0;
-  const char *us = strrchr(box, '_');
-  size_t app = (size_t)(us - box);
-  int mine = atoi(us + 1);
   pthread_mutex_lock(&dead_lock);
-  for(int i = 0; i < ndead && !closed; i++) {
-    closed = !strncmp(dead_sandboxes[i], box, app + 1) && atoi(dead_sandboxes[i] + app + 1) >= mine;
-  }
+  for(int i = 0; i < ndead && !closed; i++) closed = !strcmp(dead[i].box, box);
   pthread_mutex_unlock(&dead_lock);
   return closed;
 }
 
-
-/* The newest sandbox of each of `apps` (/mnt/sandbox/<app>_<n>; the system keeps older ones' folders), which is
-   its running instance's, in newest[] (-1: none), from one look at the folder. */
-static void
-newest_boxes(const char *const *apps, int napps, int *newest) {
-  DIR *d = opendir(SANDBOX_ROOT);
-  struct dirent *e;
-  for(int a = 0; a < napps; a++) newest[a] = -1;
-  while(d && (e = readdir(d))) {
-    for(int a = 0; a < napps; a++) {
-      size_t len = strlen(apps[a]);
-      if(strncmp(e->d_name, apps[a], len) || e->d_name[len] != '_') continue;
-      int inst = atoi(e->d_name + len + 1);
-      if(inst > newest[a]) newest[a] = inst;
-    }
-  }
-  if(d) closedir(d);
+unsigned
+sandbox_closings(const char *box) {
+  unsigned times = 0;
+  pthread_mutex_lock(&dead_lock);
+  for(int c = 0; c < nclosings && !times; c++) if(!strcmp(closings[c].box, box)) times = closings[c].times;
+  pthread_mutex_unlock(&dead_lock);
+  return times;
 }
 
-/* The newest ShellUI sandbox there is (/mnt/sandbox/NPXS40087_<n>, the
-   system keeps older ones' folders), which is the running instance's.
-   -1 if there is none. */
+/* `on`, a view's mount point: if it is a sandbox's app0 view ("/mnt/sandbox/<app>_<n>/app0"), where <n> begins in
+   it; NULL if not. */
+static const char *
+app0_of(const char *on) {
+  static const char root[] = SANDBOX_ROOT "/";
+  if(strncmp(on, root, sizeof(root) - 1)) return NULL;
+  const char *under = strchr(on + sizeof(root) - 1, '_');
+  return under && plat_is_app0(under + 1) ? under + 1 : NULL;
+}
+
+/* Before reading the table for sandboxes_reborn: only what was closed, and watched, by then is judged by it. */
+void
+sandbox_look_begin(sandbox_look_t *look) {
+  pthread_mutex_lock(&dead_lock);
+  look->seq = dead_seq;
+  pthread_mutex_unlock(&dead_lock);
+  look->gen = atomic_load(&watch_gen);
+  look->watched = atomic_load(&watched_box);
+}
+
+/* With the views of a look at the table (plat_list_views: in the order made), all of them (`complete`) or not: a
+   closed name opens again once its old sandbox is gone (none of its views left; the system takes a sandbox's views
+   down and never adds to one whose app has exited), once a home screen watched since runs in it, or once it was
+   built again after the first view of that home screen's sandbox: its app0 view (plat_is_app0), the system's mount
+   of the app's own folder as it builds a sandbox to run it. Its old one was built before the home screen whose exit
+   closed it, and that home screen's successor's sandbox after. Only the app0 view counts where the table has any:
+   other programs mount into closed sandboxes' folders too (a payload mounting /user/data into every sandbox folder
+   it finds, 2026-11-08). Where it has none, a view of it made after counts. Any thread. */
+void
+sandboxes_reborn(const plat_view_t *views, int n, int complete, const sandbox_look_t *look) {
+  char again[4][40];
+  int nagain = 0, first = -1, app0s = 0;
+  char home[48] = "";
+  if(look->watched >= 0) snprintf(home, sizeof(home), "%s%03d/", SHELLUI_SANDBOX, look->watched);
+  for(int v = 0; v < n && first < 0 && *home; v++) if(!strncmp(views[v].on, home, strlen(home))) first = v;
+  for(int v = 0; v < n && !app0s; v++) app0s = app0_of(views[v].on) != NULL;
+  pthread_mutex_lock(&dead_lock);
+  for(int i = 0; i < ndead;) {
+    size_t len = strlen(dead[i].box);
+    int last = -1, built = -1, since = look->gen > dead[i].gen, open = 0;
+    for(int v = n - 1; v >= 0 && last < 0; v--) if(!strncmp(views[v].on, dead[i].box, len)) last = v;
+    for(int v = n - 1; v >= 0 && built < 0; v--) {
+      if(!strncmp(views[v].on, dead[i].box, len) && app0_of(views[v].on)) built = v;
+    }
+    if(dead[i].seq > look->seq) open = 0;   /* closed after the table was read */
+    else if(since && *home && !strcmp(home, dead[i].box)) open = 2;
+    else if(since && first >= 0 && (app0s ? built : last) > first) open = 2;
+    else if(last < 0 && complete && n > 0) open = 1;
+    if(!open) {
+      i++;
+      continue;
+    }
+    if(open == 2 && nagain < 4) snprintf(again[nagain++], sizeof(again[0]), "%.*s", (int)len - 1, dead[i].box + strlen(SANDBOX_ROOT "/"));
+    memmove(dead + i, dead + i + 1, sizeof(*dead) * (size_t)(ndead - i - 1));
+    ndead--;
+  }
+  pthread_mutex_unlock(&dead_lock);
+  for(int a = 0; a < nagain; a++) log_msg("%s: a new sandbox under the name of one that closed, covered as any other", again[a]);
+}
+
+
+/* The sandboxes named `prefixes`<n> (/mnt/sandbox/<app>_<n>) with a mount, oldest first (plat_sandboxes): the last
+   is the running one. Where the table shows no mount, the one with the highest number there is a folder of (the
+   system keeps old sandboxes' folders). */
+#define MAX_BOX_APPS 3
+static void
+sandboxes_of(const char *const *prefixes, int n, int (*box)[PLAT_MAX_BOXES], int *count) {
+  if(n > MAX_BOX_APPS || plat_sandboxes(prefixes, n, BASE_DIR "/", box, count)) {
+    for(int a = 0; a < n; a++) count[a] = 0;
+  }
+  for(int a = 0; a < n && a < MAX_BOX_APPS; a++) {
+    if(count[a]) continue;
+    int newest = -1;
+    DIR *d = opendir(SANDBOX_ROOT);
+    struct dirent *e;
+    const char *name = prefixes[a] + strlen(SANDBOX_ROOT "/");
+    while(d && (e = readdir(d))) {
+      if(strncmp(e->d_name, name, strlen(name))) continue;
+      int inst = atoi(e->d_name + strlen(name));
+      if(inst > newest) newest = inst;
+    }
+    if(d) closedir(d);
+    if(newest >= 0) box[a][count[a]++] = newest;
+  }
+}
+
+/* The sandbox ShellUI runs in: the system builds it before starting it, and only one ShellUI runs at a time. */
 static int
 newest_shellui_box(void) {
-  DIR *d = opendir(SANDBOX_ROOT);
-  struct dirent *e;
-  int newest = -1;
-  const char *name = &SHELLUI_SANDBOX[sizeof(SANDBOX_ROOT)];   /* "NPXS40087_" */
-  while(d && (e = readdir(d))) {
-    if(strncmp(e->d_name, name, strlen(name))) continue;
-    int inst = atoi(e->d_name + strlen(name));
-    if(inst > newest) newest = inst;
-  }
-  if(d) closedir(d);
-  return newest;
+  static const char *const prefix[] = { SHELLUI_SANDBOX };
+  int box[1][PLAT_MAX_BOXES], count[1];
+  sandboxes_of(prefix, 1, box, count);
+  return count[0] ? box[0][count[0] - 1] : -1;
 }
 
 
@@ -167,23 +278,82 @@ clock_ms(clockid_t which) {
 
 static long long now_ms(void) { return clock_ms(CLOCK_MONOTONIC); }
 
-/* ShellUI's sandbox `inst` as "/mnt/sandbox/NPXS40087_<n>/" in `box`; if not known, the newest with an overlay of
-   ours. 0 if there is none. */
+/* ShellUI's sandbox `inst` as "/mnt/sandbox/NPXS40087_<n>/" in `box`; if not known, the one with the overlay of
+   ours made last. 0 if there is none. */
 static int
 shellui_box(int inst, char *box, size_t len) {
   static char points[MAX_RECORDS][1024];   /* guard thread only */
   if(inst < 0) {
-    int n = plat_our_mounts(BASE_DIR "/", SHELLUI_SANDBOX, points, MAX_RECORDS);
-    for(int i = 0; i < n; i++) {
-      int k = atoi(points[i] + sizeof(SHELLUI_SANDBOX) - 1);
-      if(k > inst) inst = k;
-    }
-    if(inst < 0) return 0;
+    int n = plat_our_mounts(BASE_DIR "/", SHELLUI_SANDBOX, points, MAX_RECORDS);   /* in the order made */
+    if(n <= 0) return 0;
+    inst = atoi(points[n - 1] + sizeof(SHELLUI_SANDBOX) - 1);
   }
   snprintf(box, len, "%s%03d/", SHELLUI_SANDBOX, inst);
   return 1;
 }
 
+/* Inside a home screen sandbox's view of /user, by either of its names (".../user/...", ".../original_user/..."):
+   the views there the system can write that hold overlays of ours (the game icons in the icon style). */
+static int
+in_home_user(const char *on) {
+  if(strncmp(on, SHELLUI_SANDBOX, sizeof(SHELLUI_SANDBOX) - 1)) return 0;
+  const char *slash = strchr(on + sizeof(SHELLUI_SANDBOX) - 1, '/');
+  return slash && (!strncmp(slash, "/user/", 6) || !strncmp(slash, "/original_user/", 15));
+}
+
+/* The system began closing the home screen (plat_shell_closing: rest mode, restarting, or turning off): ours in its
+   views of /user, and ours in /mnt/rnps, come out now, seconds before its process exits (7 s on 2026-12-06), and
+   nothing goes back in (restart_hold) until the next home screen is watched or the rest is called off (called_off).
+   - /user: taken out as it exited, with everything else of ours in its sandbox, they weren't out in time: at every
+     rest from 2026-12-04 to 12-06 (1.97) it was gone 34-152 ms after its exit began while ours took 79-745 ms, and
+     the kernel log of 12-06 shows the system, unable to take that view down, then removing empty folders of the real
+     /user through it. Ours in its other views can't do that (the system can't write those).
+   - /mnt/rnps: at a restart or turning off the system unmounts that volume. At 4 of 5 restarts on 2026-12-06/07 it
+     couldn't, right after it couldn't take down the views of it with ours inside (the home screen's and two other
+     apps'), and after one of them it came back empty: the downloaded updates of the system apps were gone. The
+     plugin is ended before the home screen exits then, so they come out here or not at all. */
+static char early_box[48];   /* guard thread only */
+static int
+in_early_box(const char *on) {
+  return early_box[0] && !strncmp(on, early_box, strlen(early_box)) && in_home_user(on);
+}
+
+static void
+take_out_early(int inst) {
+  atomic_store(&home_closing, 1);   /* first: see mount_overlay */
+  if(!shellui_box(inst, early_box, sizeof(early_box))) early_box[0] = 0;
+  int stuck = 0, rnps_stuck = 0;
+  long long t0 = now_ms();
+  int out = release_watching(SANDBOX_ROOT "/", in_early_box, 0, NULL, &stuck);
+  long long t1 = now_ms();
+  int rnps = release_watching(SANDBOX_ROOT "/", rnps_mount_point, 0, NULL, &rnps_stuck);   /* the views first, then the volume */
+  int more = 0;
+  rnps += release_watching("/mnt/rnps/", NULL, 0, NULL, &more);
+  rnps_stuck += more;
+  if(out || rnps) atomic_store(&records_stale, 1);
+  log_msg("the console is going into rest mode, restarting or turning off: %d overlay(s) taken out of the home screen's "
+          "view of /user in %lld ms, and %d out of /mnt/rnps in %lld ms, before it closes", out, t1 - t0, rnps, now_ms() - t1);
+  if(stuck) log_err("the console is going into rest mode, restarting or turning off: %d overlay(s) in the home screen's "
+                    "view of /user could not be taken out", stuck);
+  if(rnps_stuck) log_err("the console is going into rest mode, restarting or turning off: %d overlay(s) in /mnt/rnps could "
+                         "not be taken out", rnps_stuck);
+}
+
+/* The flag clear again for shellui_called_off_ms, the same home screen still running: the rest was called off, and its
+   view of /user is covered again. Not at once: on 2026-12-06 the home screen exited after the system had gone into
+   rest mode, and a flag cleared then would have put ours back just before the system took the view down. */
+#define CALLED_OFF_MS  10000
+int shellui_called_off_ms = CALLED_OFF_MS;
+
+static void
+called_off(void) {
+  atomic_store(&home_closing, 0);
+  atomic_store(&replan_now, 1);   /* covered again at once */
+  log_msg("rest mode was called off (the home screen still runs %d s after the system stopped closing it): its view of "
+          "/user and /mnt/rnps are covered again", shellui_called_off_ms / 1000);
+}
+
+#define CLOSING_LOOK_MS 50     /* how often the system is asked whether it is closing the watched ShellUI */
 #define EXIT_LOOK_MS   10      /* how often a watched ShellUI is asked whether its exit has begun */
 #define EXIT_GONE_MS   10000   /* the longest it is waited for to be gone, after its exit began */
 #define RESTART_SAY_S  20      /* no new ShellUI this long after one exited: said, with what may hold it up */
@@ -197,7 +367,7 @@ int shellui_left_ms = LEFT_LOOK_MS;
 int shellui_up_ms = SHELLUI_UP_MS;
 
 /* The sandboxes closing with the home screen: its own and, the apps that close with it (SHELLUI_COMPANIONS), their
-   newest. Guard thread only. */
+   running ones. Guard thread only. */
 static const char *const companions[] = SHELLUI_COMPANIONS;
 #define NCOMPANIONS ((int)(sizeof(companions) / sizeof(*companions)))
 static char closing[1 + NCOMPANIONS][48];
@@ -220,30 +390,47 @@ in_closing(const char *on) {
    then comes out once it is gone. The apps that close with it at every rest lose their sandboxes then too, and ours
    in those come out with these: left there, the views they were in stayed up for good, after every rest (1.88). A
    companion that didn't close (the home screen alone crashed) shows the console's own vsh_asset until the next rest.
-   None of these sandboxes is covered again; their successors' views are covered as soon as they appear. The records
-   are tidied by the main thread. */
+   None of these sandboxes is covered again until the system makes it anew (sandboxes_reborn); their successors' views
+   are covered as soon as they appear. The records are tidied by the main thread. */
 static void
 release_sandbox(int pid, int inst, long long began, long long up) {
   char box[40], also[128] = "", more_said[96] = "";
   if(!shellui_box(inst, box, sizeof(box))) return;
-  int newest[NCOMPANIONS];
-  newest_boxes(companions, NCOMPANIONS, newest);
+  /* Its sandbox and the companions' running ones close; the others of these apps still up are older, left behind. */
+  const char *apps[1 + NCOMPANIONS] = { SHELLUI_SANDBOX };
+  for(int a = 0; a < NCOMPANIONS; a++) apps[1 + a] = companions[a];
+  int boxes[1 + NCOMPANIONS][PLAT_MAX_BOXES], count[1 + NCOMPANIONS];
+  sandboxes_of(apps, 1 + NCOMPANIONS, boxes, count);
   nclosing = 0;
   snprintf(closing[nclosing++], sizeof(closing[0]), "%s", box);
   for(int a = 0; a < NCOMPANIONS; a++) {
-    if(newest[a] < 0) continue;
-    snprintf(closing[nclosing++], sizeof(closing[0]), SANDBOX_ROOT "/%s_%03d/", companions[a], newest[a]);
+    if(!count[1 + a]) continue;
+    int newest = boxes[1 + a][count[1 + a] - 1];
+    snprintf(closing[nclosing++], sizeof(closing[0]), "%s%03d/", companions[a], newest);
     size_t at = strlen(also);
-    snprintf(also + at, sizeof(also) - at, "%s%s_%03d", at ? ", " : " and of ", companions[a], newest[a]);
+    snprintf(also + at, sizeof(also) - at, "%s%s%03d", at ? ", " : " and of ", companions[a] + strlen(SANDBOX_ROOT "/"),
+             newest);
   }
-  for(int i = 0; i < nclosing; i++) sandbox_mark_dead(closing[i]);   /* first: see mount_overlay */
+  for(int i = 0; i < nclosing; i++) sandbox_mark_dead(closing[i], 1);   /* first: see mount_overlay */
+  /* Only those listed before the closing one: one after it would be the system's next, being made already. */
+  int mine = atoi(box + sizeof(SHELLUI_SANDBOX) - 1), at = 0;
+  while(at < count[0] && boxes[0][at] != mine) at++;
+  if(at == count[0]) at = 0;
+  for(int a = 0; a < 1 + NCOMPANIONS; a++) {
+    for(int k = 0; k < (a ? count[a] - 1 : at); k++) {
+      char older[48];
+      snprintf(older, sizeof(older), "%s%03d/", apps[a], boxes[a][k]);
+      sandbox_mark_dead(older, 0);
+    }
+  }
   const char *name = box + strlen("/mnt/sandbox/");
   int len = (int)strlen(name) - 1, stuck;
   long long t0 = now_ms(), gone = 0;
   int out = release_watching(SANDBOX_ROOT "/", in_closing, began ? pid : 0, &gone, &stuck);
   long long done = now_ms();
-  log_msg("ShellUI exited: %d overlay(s) taken out of its sandbox %.*s%s%s in %lld ms%s; up %lld s", out, len, name,
-          also, *also ? " (closing with it)" : "", done - t0, began ? ", as its exit began" : "", up / 1000);
+  log_msg("ShellUI exited: %d overlay(s) taken out of its sandbox %.*s%s%s in %lld ms%s; up %lld s%s", out, len, name,
+          also, *also ? " (closing with it)" : "", done - t0, began ? ", as its exit began" : "", up / 1000,
+          atomic_load(&home_closing) ? "" : "; the system gave no warning before (a crash, or its flag couldn't be read)");
   if(began) {
     int before = gone != 0;   /* gone while ours were still coming out */
     while(!gone) {
@@ -264,18 +451,32 @@ release_sandbox(int pid, int inst, long long began, long long up) {
 /* LEFT_LOOK_MS (shellui_left_ms) after the home screen exited: which of the system's views are still up in the sandboxes that closed
    with it, for the log. One the system couldn't take down (an overlay of ours still in it as it tried) stays up until
    the console restarts. Each sandbox's view of the console's data folder stays whatever was in it (every old
-   sandbox keeps one on 13.42, also of apps the plugin never touches), so that one isn't counted. */
+   sandbox keeps one on 13.42, also of apps the plugin never touches), so that one isn't counted. A sandbox the system
+   has made again under the same name (sandboxes_reborn) isn't a leftover: it is said as such. */
 static void
 look_at_left(void) {
   static char up[64][1024];   /* guard thread only */
-  char said[640] = "", names[160] = "";
+  char said[640] = "", names[160] = "", again[96] = "";
   int left = 0, ours_left = 0;
+  plat_view_t *views = malloc(sizeof(*views) * PLAT_MAX_VIEWS);
+  if(views) {
+    sandbox_look_t look;
+    sandbox_look_begin(&look);
+    int n = plat_list_views(views, PLAT_MAX_VIEWS);
+    sandboxes_reborn(views, n, n < PLAT_MAX_VIEWS, &look);
+    free(views);
+  }
   for(int b = 0; b < nclosing; b++) {
     int ours, n = plat_others_under(BASE_DIR "/", closing[b], up, 64, &ours);
     if(n < 0) return;   /* (the table can't be listed: emulated mounts) */
     const char *box = closing[b] + strlen(SANDBOX_ROOT "/");
     size_t at = strlen(names);
     snprintf(names + at, sizeof(names) - at, "%s%.*s", at ? ", " : "", (int)strlen(box) - 1, box);
+    if(n && !sandbox_closed(closing[b])) {   /* a new one */
+      at = strlen(again);
+      snprintf(again + at, sizeof(again) - at, "%s%.*s", at ? ", " : "", (int)strlen(box) - 1, box);
+      continue;
+    }
     ours_left += ours;
     for(int i = 0; i < n; i++) {
       if(i >= 64) {   /* (counted, not named) */
@@ -289,14 +490,17 @@ look_at_left(void) {
       if(at < sizeof(said) - 80) snprintf(said + at, sizeof(said) - at, "%s%.*s%s", at ? ", " : "", (int)strlen(box), box, rel);
     }
   }
+  char also[128] = "";
+  if(*again) snprintf(also, sizeof(also), "; made again under the same name since: %s", again);
   if(!left && !ours_left) {
-    log_msg("%d s after the home screen exited, the system had taken down the sandboxes that closed with it (%s)",
-            shellui_left_ms / 1000, names);
+    log_msg("%d s after the home screen exited, the system had taken down the sandboxes that closed with it (%s)%s",
+            shellui_left_ms / 1000, names, also);
   } else {
     log_msg("%d s after the home screen exited, %d of the system's view(s) in the sandboxes that closed with it were "
-            "still up, which stay until a restart: %s%s", shellui_left_ms / 1000, left, *said ? said : "none",
-            ours_left ? " (with overlays of ours still in them)" : "");
+            "still up, which stay until a restart: %s%s%s", shellui_left_ms / 1000, left, *said ? said : "none",
+            ours_left ? " (with overlays of ours still in them)" : "", also);
   }
+  log_sync();   /* (the exit's lines too) */
 }
 
 /* No new ShellUI RESTART_SAY_S after one exited (the console doesn't wake): what may hold the system up, said once,
@@ -345,13 +549,17 @@ crash_release(void) {
 
 void *
 shellui_guard(void *arg) {
-  int logged = -1, after_exit = 0, last_inst = -1, said = 0;
+  int logged = -1, after_exit = 0, last_inst = -1, said = 0, released = 0;
+  unsigned long long released_start = 0;   /* (a pid can come again: the same process has the same start) */
   long long exited = 0;
   (void)arg;
   crash_thread_init(CRUMB_GUARD);
   for(;;) {
     crumb(CRUMB_GUARD, "looking for ShellUI");
     int pid = plat_find_process(SHELLUI_PROCESS);
+    if(pid > 0 && pid == released && plat_process_start(pid) == released_start) {
+      pid = -1;   /* still winding down 10 s after its exit began: not watched again */
+    }
     if(left_look && now_ms() >= left_look) {
       left_look = 0;
       look_at_left();
@@ -371,8 +579,11 @@ shellui_guard(void *arg) {
     }
     /* Its process runs in the newest of its sandboxes: the system builds one before starting it, and only one
        ShellUI runs at a time. Only now does anything of ours go in. */
+    unsigned long long start = plat_process_start(pid);
     int inst = newest_shellui_box();
     atomic_store(&watched_box, inst);
+    atomic_fetch_add(&watch_gen, 1);     /* (after: see sandbox_look_begin) */
+    atomic_store(&home_closing, 0);
     atomic_store(&shellui_between, 0);   /* (after: its own sandbox is the watched one first) */
     atomic_store(&guard_hunting, 0);
     atomic_store(&guard_looked, 1);
@@ -385,10 +596,20 @@ shellui_guard(void *arg) {
     long long watched = now_ms();   /* about when it started (but the first, there before the plugin was) */
     long long watched_wall = clock_ms(CLOCK_REALTIME);
     long long began = 0;   /* when its exit was seen beginning; 0: seen only once it was gone */
+    int closing = plat_shell_closing();   /* (one already set as it is found is no new rest) */
+    long long clear_since = 0;            /* the flag clear again since (now_ms), ours held out; 0: not */
     for(int look = 0; !plat_wait_exit(pid, EXIT_LOOK_MS); look++) {
       if(plat_process_exiting(pid)) {
         began = now_ms();
         break;
+      }
+      if(!(look % (CLOSING_LOOK_MS / EXIT_LOOK_MS))) {
+        int now_closing = plat_shell_closing();
+        if(now_closing && !closing && !atomic_load(&home_closing)) take_out_early(inst);
+        if(now_closing || !atomic_load(&home_closing)) clear_since = 0;
+        else if(!clear_since) clear_since = now_ms();
+        else if(now_ms() - clear_since >= shellui_called_off_ms) called_off(), clear_since = 0;
+        closing = now_closing;
       }
       if(left_look && now_ms() >= left_look) {
         left_look = 0;
@@ -405,6 +626,8 @@ shellui_guard(void *arg) {
     if(up >= shellui_up_ms) atomic_fetch_add(&up_exits, 1);   /* before its successor's sandbox can be seen */
     crumb(CRUMB_GUARD, "taking overlays out of ShellUI's sandbox");
     release_sandbox(pid, inst, began, up);
+    released = pid;
+    released_start = start;
     last_inst = inst;
     after_exit = 1;
     exited = mono_seconds();

@@ -51,8 +51,15 @@ The problems met while building this, and how each was solved. Part of the [PS5 
 - [A check and a write that were two lookups](#a-check-and-a-write-that-were-two-lookups)
 - [Failures that looked like results](#failures-that-looked-like-results)
 - [Empty folders the system removed at rest mode](#empty-folders-the-system-removed-at-rest-mode)
+- [The system apps' updates gone after a restart](#the-system-apps-updates-gone-after-a-restart)
 - [Rests in a row taken for a crash loop](#rests-in-a-row-taken-for-a-crash-loop)
 - [Views left up after every rest](#views-left-up-after-every-rest)
+- [Sandbox names given again](#sandbox-names-given-again)
+- [A stop tool left behind](#a-stop-tool-left-behind)
+- [A panic at the fourth exit](#a-panic-at-the-fourth-exit)
+- [The stop tool's own output](#the-stop-tools-own-output)
+- [Other programs' mounts in closed sandboxes](#other-programs-mounts-in-closed-sandboxes)
+- [The font the home screen keeps open](#the-font-the-home-screen-keeps-open)
 - [An SVG check that looked for words](#an-svg-check-that-looked-for-words)
 - [A manager anyone on the network could open](#a-manager-anyone-on-the-network-could-open)
 - [Small things that confused people](#small-things-that-confused-people)
@@ -1028,6 +1035,69 @@ figure wasn't the margin. Since 1.89 the plugin looks between overlays: "ShellUI
 gone 350 ms after its exit began, 30 ms after ours were out" gives the
 margin, and "before ours were all out" says the system got there first.
 
+**Seen, and moved earlier, in 1.99:** on 6 December, with the kernel log
+running through a rest on 1.97, the system logged
+`unmount(/mnt/sandbox/NPXS40087_000/user) failed. 0x80020010` (busy), then
+about 800 lines of `rmdir(/mnt/sandbox/NPXS40087_000//user/...)` as it went
+through the real `/user` folder by folder. It logs only the folders it
+couldn't remove (those with something in them), so which empty ones went is
+unknown. The plugin's log for that rest said "ShellUI gone 115 ms after its
+exit began, before ours were all out", and so did every rest from 4 to 6
+December: the home screen was gone 34 to 152 ms after its exit began, and
+ours took 79 to 745 ms. What held the view up were the game icons: about 100
+overlays in the home screen's views of `/user` and `/original_user`, the
+games' metadata (every fake package's icon is there) and the `sce_sys` of
+games and homebrew installed as folders. Every other overlay in its sandbox
+is in a view the system can't write, where a view left up can't cost a
+folder. No order fits about 100 unmounts into about 100 ms, so since 1.99
+those come out earlier: the system sets a flag as it begins closing the home
+screen (`sceSystemStateMgrIsShellUIShutdownInProgress`, which reads a kernel
+event flag), before it logs the user out and unloads the home screen's
+plugins. On the console's first rest with 1.99 (6 December, 14:34) that was
+7 seconds before the process exited; the 100 icons came out in 123 ms, and
+the kernel log had no failed unmount of `/user` and no folders removed. The
+plugin looks at it every 50 ms, takes the game icons out of the home screen's
+`/user` views when it is set ("the console is going into rest mode, restarting
+or turning off: N overlay(s) taken out of the home screen's view of /user"), and puts
+nothing back in until the home screen has exited. A rest called off puts them
+back, but only once the home screen is still running 10 seconds after the
+flag cleared ("rest mode was called off"): on 6 December the home screen
+exited after the system had gone into rest mode, when the flag may already be
+clear, and putting them back then would bring the race back. An exit that
+came without the flag says so ("the system gave no warning before"), as a
+crash does. The home row shows the stock icons for those seconds, under the
+rest-mode screen.
+
+## The system apps' updates gone after a restart
+
+`/mnt/rnps` is a volume of the system's own, which it can write: the
+downloaded updates of the system apps (the PlayStation Store, PlayStation
+Plus, Game Base and others), which run in place of the copies built into
+`/system_ex`. The theme covers both. At a restart or when turning off, the
+system takes that volume down. The kernel log of 6 and 7 December caught it
+failing at 4 of 5 restarts (`UnmountUfs(mnt,rnps)`, busy), each time just
+after it failed to take down the views of it in three sandboxes (the home
+screen's and two apps' that start with it), and our overlays were inside
+those views. The one restart where it worked had no such failures. After the
+restart of 7 December at 21:08 the volume came back empty, and every apply
+since said "applied partly: 10 skipped", for the 10 folders of it the theme
+covers. That boot wasn't in the log, so the empty volume isn't proven to
+follow from the failed unmount; it is the same kind of risk as the empty
+`/user` folders above, and it's treated the same way.
+
+Since 2.00, the flag the system sets as it begins closing the home screen
+(which it also sets for a restart and turning off) takes ours in `/mnt/rnps`
+out too, in every sandbox's view of it and then on the volume itself, and
+nothing goes back in until the next home screen runs or the rest is called
+off: "... and M out of /mnt/rnps". At a restart the plugin is ended before
+the home screen exits, so this is the only chance. A folder of `/mnt/rnps`
+that isn't there (no update of that app downloaded, as on this console since
+7 December) is no longer counted as skipped: the app runs its built-in copy,
+and that is themed. The log says "not there now". Since 2.01 a stop
+(`ps5-theme-stop`) takes ours in `/mnt/rnps` out too, as it does the games'
+pictures: with no copy running, nothing would take them out before a
+restart.
+
 ## Rests in a row taken for a crash loop
 
 The same six rests, the last ones 30 seconds apart, ended with the theme
@@ -1071,6 +1141,167 @@ home screen's. Five seconds after each rest the log says whether the system
 took those sandboxes down, or which of its views stayed. A host test checks
 the order (`t_overlays_come_out_newest_view_first`); the console has the last
 word.
+
+## Sandbox names given again
+
+A rest on 1.91 left the two apps that close with the home screen without the
+theme until the next rest. The console names each sandbox after its app and
+a number (`NPXS40101_000`), and 13.42 gives a name again once the old
+sandbox is gone: after the rest both apps came back as `_000`. 1.91 kept
+every sandbox that had closed, and every one with a lower number, closed for
+good, so it took the new ones for old, and the look five seconds later
+counted their views as left up. The home screen can do the same: its next
+sandbox can take a lower number than its last, and 1.91 watched the highest.
+
+**Solution (1.92):** the mount table, not the number, says which sandbox is
+newer: it lists mounts in the order they were made. A closed name opens again
+once the system has taken its old sandbox down, once a home screen watched
+since runs in it, or once a view in it was made after that home screen's
+first (since 1.96, the view the system makes as it builds a sandbox: see
+[Other programs' mounts in closed sandboxes](#other-programs-mounts-in-closed-sandboxes)).
+After a rest the log says which names were "made again under the same
+name since". The crash guard counts a restart when an app runs in a different
+sandbox, or its sandbox closed and came back under the same name. Older
+sandboxes of these apps that the system left up close with the one that
+exits, so they never pass for the newest. A host test rests with the names
+given again (`t_sandbox_names_come_back`), and still sees the theme come down
+when the home screen closes as it starts, three times under one name.
+
+## A stop tool left behind
+
+The plugin brought its own installed copies up to date, but not the stop
+tool: on 2026-11-06 PS5 Payload Manager still had a `ps5-theme-stop.elf`
+from 2026-10-29, from before the fix for the SDK's file calls that report a
+failure as a result (see [Failures that looked like
+results](#failures-that-looked-like-results)), next to 1.91. Stopping with
+it and starting 1.91 again was followed by a kernel panic. The panic also
+took the log's last lines, those of the stop and of the start, which the
+console hadn't written to storage yet. (The stop tool wasn't the cause: see
+[A panic at the fourth exit](#a-panic-at-the-fourth-exit).)
+
+**Solution (1.93):** each build carries the stop tool of its own version and
+puts it in place of an older one wherever it puts itself, so the two always
+match (`t_installed_stop_tools_kept_current`). And the log is written to
+storage at once when the plugin starts, stops, hands over to a new copy,
+starts an update, and after each rest, so a panic can't take those lines.
+
+## A panic at the fourth exit
+
+1.93, with the stop tool of its own version, panicked the same way: stopped
+with it, then started again. This time the log kept the stop; the next copy
+never wrote its first line, which goes to storage at once, so the panic came
+between the plugin's exit and the next start. Both panics came at the same
+point: the fourth time the plugin or its stop tool had exited since the
+console started (two updates, each ending the older copy, then a stop,
+ending the plugin and then the stop tool). No start before had reached four.
+
+To see the console's real folders, both programs point their process's root
+and jail folders at the console's root as they start. The SDK does that by
+writing the pointer into the kernel's table, and takes no reference on the
+folder. As a process exits, the kernel releases the folders its table points
+at, so each exit released the console's root twice more than it had been
+taken, and the folders the process started with were never released.
+
+**Solution (1.94):** each program keeps the folders it started with and puts
+them back as the very last thing before it exits, whichever way it ends: a
+return, a hand-over, a stop, a crash or a termination signal. The kernel
+then releases the folders it did take, and the console's root is left as it
+was. A host test checks that every way out does it, once
+(`t_exits_put_the_root_back`). The log says at start whether there is
+anything to put back ("its own root folder is kept"). A program ended by
+SIGKILL (etaHEN's plugin Stop, or the stop tool ending a copy that didn't
+stop within two minutes) can't, so after a few of those, restart the
+console.
+
+## The stop tool's own output
+
+On 1.94, stopped with ps5-theme-stop from PS5 Payload Manager, the plugin
+exited as asked, but no copy could start afterwards: each found the lock
+held, and nothing answering on the web port. The kernel log showed the
+stop tool's notification go out, then a signal sent to the stop tool, and
+no exit for it.
+
+A loader on port 9021 makes the connection that sent a program its
+standard output, and Payload Manager closes that connection once it has
+sent the program. Printing to a closed connection goes through once; the
+next time raises SIGPIPE. The plugin has always ignored it; the stop tool
+didn't, so its second line (after "PS5 Themes stopped") ended it while it
+held the lock, and before it put its root folder back. Only a restart
+freed the lock.
+
+**Solution (1.95):** the stop tool ignores SIGPIPE, and lets go of the lock
+as soon as the pictures are out, before it notifies, prints or exits. A
+host test runs it with its output on a closed connection
+(`t_stop_tool_output_closed`).
+
+SIGPIPE was not the whole story. On 1.97 the kernel log showed the same
+line twice, with SIGPIPE ignored: the stop tool posted its toast (the
+notification with the plugin's icon), the console's debugger caught it
+("mDBG: Sending signal"), and it never exited. On 1.96, ending with a plain
+notification instead, it exited as it should. Since 1.95 it held nothing by
+then, so nothing else was stuck. **Solution (1.98):** the stop tool says
+how it ended in a plain notification, and ends as the plugin does: its
+folders back, then out at once, with nothing of the libraries' running
+after.
+
+## Other programs' mounts in closed sandboxes
+
+1.95, taking over from 1.94, watched the home screen in a sandbox it had
+closed in (`_000`) instead of the one it ran in (`_001`), took the theme
+down to apply it again, and left two overlays in use in the real one, which
+closed at the next rest with them in it. Another payload on the console
+mounts `/user/data` into every sandbox folder it finds, closed ones
+included, and had mounted into `_000` after `_001` was built. Going by the
+order of the mount table, `_000` was the newest: 1.94 had called it "a new
+sandbox under the name of one that closed", and 1.95, with only the table to
+go on, the home screen's.
+
+**Solution (1.96):** a sandbox is as new as the mount of its app's own
+folder (`app0`), which the system makes as it builds a sandbox to run the
+app and takes down with it; a closed one has none. Sandboxes with one count
+as newer than those without, in the order those mounts were made, and a
+closed name opens again only once the system builds a sandbox under it
+again. Where the table has no such mount (another firmware), the order of
+the last mounts still decides. A host test mounts into a closed home screen
+sandbox and starts a new copy (`t_other_mounts_in_closed_sandboxes`).
+
+## The font the home screen keeps open
+
+1.96 panicked as 1.93 had: stopped with ps5-theme-stop, then started again.
+The kernel log showed the plugin and the stop tool exit as they should,
+then the next start, then the panic, before the new copy's first line.
+Every exit since the console started had put its root folder back, so
+1.94's fix was not the whole story.
+
+What the two panics had in common was in the plugin's log. Each stop took 76
+overlays of games' pictures out and left one "in use", and both times the
+one left was the font in the home screen's sandbox. The home screen keeps
+its font files open for as long as it runs (the only files it has mapped
+are fonts, see [4K textures without a texture tool](#4k-textures-without-a-texture-tool)),
+so that overlay can't come out while it runs. The plugin tried, the stop
+tool tried again after it, and both exited with the font still in. The
+stops that didn't panic had no font in the home screen: 1.94's (79 pictures
+out, none left) and four on 1.95 (nothing to take out). A theme change
+tries the same font and fails the same way, without harm, but the plugin
+keeps running. A hand-over leaves the font in without trying, and the new
+copy is already running.
+
+Leaving the font behind on purpose would be no better. With nothing running,
+nothing takes it out when the home screen exits at rest mode, and a font of
+ours left in a home screen's sandbox once kept the next one from starting
+([A home screen that never came back](#a-home-screen-that-never-came-back)).
+
+**Solution (1.97):** nothing stops while a font of ours is in a home
+screen's sandbox, even one the home screen may not have opened yet: the
+plugin can't tell without trying. Asked over its web port, the plugin says
+no; asked by signal, it carries on. The stop tool says so ("PS5 Themes is
+still running") and never ends it. To update, start the new version: it
+takes over without a stop. With a theme that has no font, or with **No
+theme** after a rest, it stops as before. A copy ended outright (etaHEN's
+plugin Stop) can't say no: the stop tool leaves its font as it is and says
+to restart the console before starting the plugin again. A host test asks
+the three ways, ends a copy outright, and stops once the home screen has
+exited (`t_no_stop_while_the_home_screen_has_the_font`).
 
 ## An SVG check that looked for words
 
