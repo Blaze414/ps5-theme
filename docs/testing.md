@@ -7,7 +7,7 @@ tests/host/run.sh
 ```
 
 Builds the real plugin sources for Linux with AddressSanitizer and UBSan and
-runs 74 end-to-end tests against a fake console tree in a privileged
+runs 92 end-to-end tests against a fake console tree in a privileged
 container. GitHub Actions runs them on every push and pull request, with
 mounts emulated and under ThreadSanitizer too, along with the codec checks
 and the fuzzing below (see [Building](building.md#continuous-integration)).
@@ -280,6 +280,24 @@ JSON, SVG, PNG pictures with the plugin's inflate, interface resource files)
 with libFuzzer, AddressSanitizer and UBSan, 60 seconds each by default
 (`FUZZ_SECONDS` changes it; the CI gives each 30 on every push). Inputs
 that crash or hang are saved in `tests/fuzz/out/`.
+
+```bash
+app/build.sh check
+```
+
+The Themes App's checks, run by hand before each app build (not yet on every push). They build the app's own code
+for the PC with AddressSanitizer and UBSan (`app/tests/core_check.cpp`): the JSON reader, the status and the HTTP
+exchange, against a stand-in plugin on the PC's own `127.0.0.1`, and the thread that asks it; actions, pages and
+the activity list; starting the plugin (the copy's SHA-256, a loader that closes early); the console's game list
+from a made-up database, where a damaged or cut-short file is no list, never a hang or a crash; what the preview
+shows, against the manager's rules; the font outlines; and the QR codes, each drawn and then read back with
+[ZBar](https://github.com/mchehab/zbar). With them:
+
+- `app/tools/check_scene.py` compares the 80 values the app's preview shares with the manager's (positions, sizes,
+  opacities, colours), so the two draw the same;
+- `app/tools/check_imports.py` checks every import of the built app against the console's own modules (see
+  [An app the console wouldn't start](challenges.md#an-app-the-console-wouldnt-start));
+- `app/build.sh shots` draws every screen on the PC, which is how the app's screenshots are made.
 
 ## How the bugs were found
 

@@ -25,7 +25,7 @@ PAGE_SRCS := web/index.html $(wildcard web/css/*.css web/js/*.js web/js/*/*.js)
 # What the plugin embeds (src/http.c): the joined page, and the page and the ATRAC9 encoder compressed (gzip -9 -n,
 # no name or time, so the same input gives the same bytes) for browsers that take gzip.
 WEB_BUILT := build-meta/index.html build-meta/index.html.gz build-meta/atrac9.js.gz
-WEB_EMBED := $(WEB_BUILT) web/atrac9.js assets/icon0.png
+WEB_EMBED := $(WEB_BUILT) web/atrac9.js assets/logo.png assets/icon0.png
 
 build-meta/index.html: $(PAGE_SRCS) tools/bundle_page.py
 	mkdir -p $(dir $@)

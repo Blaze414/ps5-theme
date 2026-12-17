@@ -65,10 +65,12 @@ console with those rights. So that code gets the most testing.
   against it on every push), and the log, crash reports and the record of
   checks go through it too. Mix and match copies files only between themes, under
   `/data/ps5-theme/themes/`, each path checked as an upload's is and kept
-  inside its theme's folder. The one exception is the plugin bringing its own older
+  inside its theme's folder. The exceptions are the plugin bringing its own older
   installed copies in etaHEN's and PS5 Payload Manager's folders up to date
-  after an update; that write is limited to those files and checked the
-  same way.
+  after an update, and the Themes App's own update (since 2.03: only its
+  `eboot.bin` and `assets/` in `/data/homebrew/PPSA97103/`, never its
+  `sce_sys` or `sce_module`); both are limited to those files and checked
+  the same way. The Themes App itself writes only its one settings file.
 - Themes are read-only overlays held in memory, so a restart always brings
   back the stock console.
 - The storage the plugin writes to is the console's own, shared with saves,

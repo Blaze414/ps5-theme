@@ -10,7 +10,7 @@ endif
 .DEFAULT_GOAL := all
 
 TITLE_ID := THEM00001
-VERSION  := 2.05
+VERSION  := 2.06
 
 ELF    := ps5-theme.elf
 PLUGIN := ps5-theme.plugin

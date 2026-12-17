@@ -43,7 +43,7 @@ static atomic_int deaf;              /* the web server stops for good, as 1.49's
 __asm__(
   ".section .rodata\n"
   ".balign 16\n"
-  ".global web_index, web_index_end, web_atrac9, web_atrac9_end, web_icon, web_icon_end\n"
+  ".global web_index, web_index_end, web_atrac9, web_atrac9_end, web_icon, web_icon_end, web_logo, web_logo_end\n"
   "web_index:\n"
   ".incbin \"build-meta/index.html\"\n"
   "web_index_end:\n"
@@ -52,9 +52,13 @@ __asm__(
   ".incbin \"web/atrac9.js\"\n"
   "web_atrac9_end:\n"
   ".balign 16\n"
-  "web_icon:\n"
+  "web_icon:\n"   /* the Themes tile's icon and its notifications' (tile.c, main.c) */
   ".incbin \"assets/icon0.png\"\n"
   "web_icon_end:\n"
+  ".balign 16\n"
+  "web_logo:\n"   /* the page's logo (/icon.png): the Themes App's icon at 128 px */
+  ".incbin \"assets/logo.png\"\n"
+  "web_logo_end:\n"
   /* The page and the encoder compressed when the plugin is built (gzip -9 -n): a third of the size to send. */
   ".balign 16\n"
   ".global web_index_gz, web_index_gz_end, web_atrac9_gz, web_atrac9_gz_end\n"
@@ -69,7 +73,7 @@ __asm__(
 );
 extern const char web_index[], web_index_end[];
 extern const char web_atrac9[], web_atrac9_end[];
-extern const char web_icon[], web_icon_end[];
+extern const char web_logo[], web_logo_end[];
 extern const char web_index_gz[], web_index_gz_end[];
 extern const char web_atrac9_gz[], web_atrac9_gz_end[];
 
@@ -251,7 +255,7 @@ static void
 page_assets_init(void) {
   page_assets[0] = (asset_t){ web_index, web_index_end, web_index_gz, web_index_gz_end, "" };
   page_assets[1] = (asset_t){ web_atrac9, web_atrac9_end, web_atrac9_gz, web_atrac9_gz_end, "" };
-  page_assets[2] = (asset_t){ web_icon, web_icon_end, NULL, NULL, "" };   /* (a PNG: already compressed) */
+  page_assets[2] = (asset_t){ web_logo, web_logo_end, NULL, NULL, "" };   /* (a PNG: already compressed) */
   for(int i = 0; i < 3; i++) {
     asset_t *a = &page_assets[i];
     snprintf(a->etag, sizeof(a->etag), "\"%s-%08x\"", PLUGIN_VERSION, crc32_update(0, a->data, a->end - a->data));

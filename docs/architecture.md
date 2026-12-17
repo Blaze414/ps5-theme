@@ -1,7 +1,7 @@
 # Architecture
 
-How the plugin is put together: its parts, its threads and what they share, what it keeps on the console, and what
-happens when something fails. For contributors; the reasons behind each choice are in
+How the plugin and the Themes App are put together: their parts, the plugin's threads and what they share, what it
+keeps on the console, and what happens when something fails. For contributors; the reasons behind each choice are in
 [Design decisions](decisions.md), and the user-facing explanation in [How it works](how-it-works.md). Part of the
 [PS5 Themes](../README.md#documentation) documentation.
 
@@ -15,6 +15,7 @@ happens when something fails. For contributors; the reasons behind each choice a
 - [The home screen's sandbox](#the-home-screens-sandbox)
 - [Locks, and the order they are taken in](#locks-and-the-order-they-are-taken-in)
 - [A request through the web server](#a-request-through-the-web-server)
+- [The Themes App](#the-themes-app)
 - [When something fails](#when-something-fails)
 - [What must always hold](#what-must-always-hold)
 
@@ -54,6 +55,8 @@ happens when something fails. For contributors; the reasons behind each choice a
     `svg.c`, `rco.c`, `texture.c`, `atrac9.c`, `font.c` and `png.c` check what arrives.
 - **The stop tool** (`tools/stop/`) asks a running copy to stop and leave its theme, over the web port, or by a
   signal when that doesn't answer.
+- **The Themes App** (`app/`) is a remote control on the console itself, over the same API from `127.0.0.1`: see
+  [The Themes App](#the-themes-app).
 
 Which file does what is in [Building](building.md#project-layout).
 
@@ -188,6 +191,51 @@ atomics. ThreadSanitizer runs the whole suite on every push.
    there.
 6. Every answer closes the connection. The page and pictures carry an `ETag` and are answered "not modified" when
    unchanged; the page is sent compressed to a browser that takes it.
+
+## The Themes App
+
+```
+ the console
+ ┌──────────────────────────────────────────┐   HTTP, 127.0.0.1:8095   ┌──────────────────────────┐
+ │ Themes App (PPSA97103, C++, native)      │ ───────────────────────► │ ps5-theme (the plugin)   │
+ │  screen: pages, focus, sounds, music     │  status, apply, settings,│  the same API the        │
+ │  link: status every 1.5 s, apply, start  │  pictures, files, icons  │  manager uses            │
+ │  preview loader: home + Control Center   │ ◄─────────────────────── │                          │
+ │  picture worker, log writer              │                          └──────────────────────────┘
+ └──────────────┬───────────────────────────┘
+                └─ its copy of the plugin ──► payload loader, 127.0.0.1:9021 (when nothing answers)
+```
+
+A native app, built with [ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui) and installed as
+homebrew by [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus), which registers
+`/data/homebrew/PPSA97103/` as a tile. It has no kernel access, makes no mounts and doesn't write the system; why it
+is built this way is in [Design decisions](decisions.md#a-native-app-and-only-a-remote-control).
+
+- **Its parts** (`app/src/`): `main.cpp` runs the app (pages, controller, interface sounds, music, its one setting);
+  `screen/` draws the three pages and the full-screen preview (`live.cpp` reads what the preview needs,
+  `live_draw.cpp` draws it, `font_bake.cpp` makes a theme's font drawable); `themes/` talks to the plugin and reads
+  what it sends: `link.cpp` (the connection, applying, starting the plugin), `plugin.cpp` (one HTTP exchange),
+  `json.cpp`, `picture.cpp` (pictures and the console's Settings background), `svg.cpp` (the console's icons),
+  `outline.cpp` (SST, the console's font), `home.cpp` and `sqlite.cpp` (the console's games and apps, in its order),
+  `qr.cpp`, and `starter.cpp` (its copy of the plugin).
+- **Its threads.** The screen's (drawing, the controller, sounds and music); the link, the only thread that asks
+  the plugin for its status (every 1.5 s, every 0.4 s while a theme is being applied) or applies; the preview's
+  loader, started when the preview opens; the kit's picture worker; and one thread that writes the log, as a line
+  costs the console about 170 ms and the screen never waits for one.
+- **Its limits.** Every request has a timeout and a size cap (10 s for the preview's reads, pictures at most
+  12 MiB). Pictures on the GPU have a 48 MiB budget; the heap is 128 MiB (64 MiB ran out in 1.4: see
+  [Challenges](challenges.md#an-app-that-ran-out-of-memory)).
+- **What it calls.** `GET /api/status`, `/api/theme/preview`, `/api/theme/files`, `/api/theme/file`,
+  `/api/theme/picture`, `/api/assets`, `/api/asset`, `/api/asset/picture`, `/api/app-db`, `/api/avatar`,
+  `/api/ui-icon`, `/api/settings`, `/api/access`, `/api/storage`, `/api/log`, `/api/software`; and to change
+  something, `POST /api/apply`, `/api/settings`, `/api/access`, `/api/storage/clean`, `/api/software/check` and
+  `/api/software/install`, and `DELETE /api/access/devices` (a device no longer allowed). Requests from the console itself are always allowed (see
+  [Who can reach the plugin](security.md#who-can-reach-the-plugin)).
+- **What it keeps.** One file, `/data/ps5-themes-app/settings.bin` (the music switch). Its own update is written by
+  the plugin, beside the app's files, and put in place after the app closes (see
+  [Updates from GitHub](how-it-works.md#updates-from-github)).
+- **What it needs.** PS5 Themes 2.01 or newer; 2.02 for the Control Center preview; 2.03 for the live preview and
+  updates; 2.04 for the console's Appearance look.
 
 ## When something fails
 

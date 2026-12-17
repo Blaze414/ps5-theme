@@ -1,14 +1,16 @@
 <p align="center">
-  <img src="docs/icon-rounded.png" alt="The PS5 Themes icon" width="128">
+  <img src="docs/icon-rounded.png" alt="The PS5 Themes logo" width="128">
 </p>
 
 # PS5 Themes (ps5-theme)
 
 Custom home-screen themes for jailbroken PS5 consoles on firmware 13.60 and
 below, as an [etaHEN](https://github.com/GronedWaffel/etahen-11.00-13.60)
-plugin or a standalone payload. Change the home screen's backgrounds, icons, sounds, fonts and home
-music, keep as many themes as you like, and switch between them from the
-console, a phone or a computer. The plugin never writes the system: every theme is a
+plugin or a standalone payload, with an app on the console to choose them.
+Change the home screen's backgrounds, icons, sounds, fonts and home music,
+keep as many themes as you like, and switch between them with the
+controller in the [Themes App](#themes-app), or from a phone or a computer.
+The plugin never writes the system: every theme is a
 read-only overlay held in memory, so the console is stock again the moment
 the plugin stops, and the plugin puts your theme back each time etaHEN starts.
 (One way the system can still lose folders, at rest mode, is described under
@@ -18,16 +20,18 @@ the plugin stops, and the plugin puts your theme back each time etaHEN starts.
 
 ![The theme library](docs/screenshots/library.png)
 
-Version 2.05. Developed and tested on a PS5 with firmware 13.42, both with
-etaHEN 2.5B (unified build) and on its own from PS5 Payload Manager.
+Version 2.06. Themes App 1.10. Developed and tested on a PS5 with firmware
+13.42, both with etaHEN 2.5B (unified build) and on its own from PS5 Payload
+Manager.
 
 > **About the screenshots.** They were taken from the author's own console.
 > The test themes in them use Peanuts and Yakuza 0 artwork, and the games
 > shown in the photos use their publishers' artwork; all of it belongs to its
 > rights holders and is not part of this project. In the manager's screenshots
 > the console's own pictures (its interface icons and artwork) and games' and
-> apps' icons are shown as plain striped stand-ins on purpose: system files
-> stay on the console and are never redistributed. The photos of the
+> apps' icons are shown as plain striped stand-ins on purpose, and so is the
+> profile picture: system files and your account stay on the console. A
+> theme's card shows its own background. The photos of the
 > console's screen show its interface as it appears. The Themes App's
 > screens are drawn on a computer by the app's own code (`app/build.sh shots`),
 > with a made-up address and device, plain discs in place of the console's
@@ -111,6 +115,10 @@ etaHEN 2.5B (unified build) and on its own from PS5 Payload Manager.
   [Mix and match](docs/manager.md#mix-and-match)).
 - **Library tools.** Duplicate, export to a `.zip`, import a `.zip` or a folder
   (drag it in), and delete.
+- **Updates from GitHub.** Settings, Software Update, in the manager or the
+  app, finds the newest release and installs the plugin and the app, each
+  file checked against the checksum GitHub lists (see
+  [Updates from GitHub](docs/how-it-works.md#updates-from-github)).
 - **Comes back by itself.** The applied theme is put back every time etaHEN
   starts the plugin, after a reboot or an update. Only **No theme**
   stops it.
@@ -406,7 +414,8 @@ openness and the time they gave freely, none of this would exist.
   [11.00–13.60 unified build](https://github.com/GronedWaffel/etahen-11.00-13.60)
   this was built and tested on. etaHEN is the foundation everything here runs
   on: the plugin format, auto-start and the Toolbox card installer, whose
-  approach the Themes tile follows.
+  approach the Themes tile follows; the Themes App starts the plugin through
+  its payload loader.
 - **[ps5-payload-dev/sdk](https://github.com/ps5-payload-dev/sdk)**, by John
   Törnblom and contributors: the toolchain, the kernel access and the
   examples the whole plugin is built with.
@@ -426,6 +435,7 @@ openness and the time they gave freely, none of this would exist.
   by juma-sayeh and **[onionHEN](https://github.com/aydencharles/onionHEN)**
   by aydencharles, whose home-screen app registration and navigation work
   etaHEN's Toolbox card builds on, and through it the Themes tile.
+  ShadowMountPlus is also what installs the Themes App.
 - **[ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader)**
   by itsPLK, which showed that a home-screen app can open a page served by a
   payload on the console itself.
@@ -442,14 +452,25 @@ openness and the time they gave freely, none of this would exist.
 - **[PS5SX2](https://github.com/Swordpdf/PS5SX2)** by Swordpdf and
   **[ATRACTool-Reloaded](https://github.com/XyLe-GBP/ATRACTool-Reloaded)** by
   XyLe-GBP, studied while working out how to get music onto the home screen.
-  PS5SX2's updater is also the model for PS5 Themes' own: the rules for which
-  release and which files are taken, and its own TLS on the console.
-- **[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)**, the TLS library the
-  updates are downloaded with.
+- **Updates from GitHub** are modelled on PS5SX2's updater, by Swordpdf
+  (GPL-3.0; `ps5/frontend/fe_update.cpp` and its installer): which release
+  and which files are taken, each only with the size and SHA-256 GitHub
+  gives for it, and TLS of its own on the console. They are downloaded with
+  **[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)**, by the Mbed TLS
+  Contributors, and trust the certificate authorities in Mozilla's list,
+  as [curl's CA bundle](https://curl.se/docs/caextract.html) extracts it.
 - **[ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui)**
-  by BlackBearReloaded, the kit the Themes App is built on: its drawing,
-  sound, controller and packaging, on ps5-opengl, Mesa and the PS5 Payload
-  SDK.
+  by BlackBearReloaded (GPL-3.0-or-later), the kit the Themes App is built
+  on: its drawing, sound, controller and packaging, on ps5-opengl, Mesa and
+  the PS5 Payload SDK; and through it Sean Barrett's
+  **[stb](https://github.com/nothings/stb)** (stb_truetype, stb_image), with
+  which the app reads fonts and pictures.
+- **[Inter](https://github.com/rsms/inter)**, by Rasmus Andersson (SIL Open
+  Font License), the Themes App's text wherever the console's own font can't
+  be read; **[Project Nayuki's QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)**,
+  whose layout of the QR standard's steps the app's codes follow; and
+  **[ZBar](https://github.com/mchehab/zbar)**, which reads them back in the
+  app's checks.
 - **[Kenney](https://kenney.nl)**, whose Interface Sounds (CC0) are the
   Themes App's sounds; **Universfield**, whose "UI Interface 03" is its move
   sound; and **AudioPapkin**, whose "Atmosphere soundscape" is its music
@@ -480,7 +501,9 @@ Copyright (C) 2026 Blaze414
   authorities Mozilla publishes, as curl extracts it (`assets/cacert.pem`,
   Mozilla Public License 2.0, its notice kept in the file).
 - The Themes App (`app/`) is under the same licence. It is built on
-  ps5-homebrew-ui, © 2026 BlackBearReloaded, GPL-3.0-or-later. Its package
+  ps5-homebrew-ui, © 2026 BlackBearReloaded, GPL-3.0-or-later, which brings
+  stb (public domain or MIT). Its QR codes follow Project Nayuki's QR Code
+  generator (MIT License, its notice in `app/src/themes/qr.cpp`). Its package
   carries the Inter typeface (SIL Open Font License 1.1, its licence beside
   it), Kenney's sounds (CC0, `app/assets/sfx/kenney/License.txt`), and two
   sounds under the [Pixabay Content License](https://pixabay.com/service/license-summary/),

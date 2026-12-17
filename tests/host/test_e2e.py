@@ -614,13 +614,13 @@ S = {}  # shared state between ordered tests
 
 def t_startup():
     s = status()
-    assert s["fw"] == "13.42" and s["version"] == "2.05" and s["themes"] == [], s
+    assert s["fw"] == "13.42" and s["version"] == "2.06" and s["themes"] == [], s
     listing = open(f"{BASE}/dump/assets-v2-13.42.txt").read()
     assert f"{VSH}/bg_hub_default.dds.zst" in listing
     assert f"{HOME}/bg.png" in listing and "/mnt/rnps/apps/NPXS40099/a.png" in listing
     param = open("/user/app/THEM00001/sce_sys/param.json").read()
     assert '"deeplinkUri":"http://127.0.0.1:8095/"' in param and '"titleId":"THEM00001"' in param
-    assert open("/user/app/THEM00001/sce_sys/icon0.png", "rb").read(8) == b"\x89PNG\r\n\x1a\n"
+    assert open("/user/app/THEM00001/sce_sys/icon0.png", "rb").read() == open("assets/icon0.png", "rb").read()   # the tile, not the page's logo
     assert open("/tmp/tile-registered").read().strip() == "THEM00001"
     assert "starting" in log_text()
     notes = open("/tmp/notifications.txt").read()
@@ -685,7 +685,7 @@ def t_ui_and_icon_served():
         assert code == 200 and body == want
     # The logo too: a PNG, so never compressed again, and "not modified" while the same.
     code, h, body = get_full("/icon.png", {"Accept-Encoding": "gzip"})
-    assert code == 200 and body == open("assets/icon0.png", "rb").read() and "content-encoding" not in h, h
+    assert code == 200 and body == open("assets/logo.png", "rb").read() and "content-encoding" not in h, h
     code, _, body = get_full("/icon.png", {"If-None-Match": h["etag"]})
     assert code == 304 and body == b""
 

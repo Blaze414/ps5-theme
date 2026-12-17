@@ -1,7 +1,15 @@
+<p align="center">
+  <img src="../docs/icon-rounded.png" alt="The Themes App icon" width="128">
+</p>
+
 # Themes App
 
-Choose and apply a theme with the controller, on the console. Title PPSA97103, built on
-[ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui) (the kit Streambert Native runs on).
+Choose and apply a theme with the controller, on the console, with no phone and no browser. Version 1.10, title
+PPSA97103, built on [ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui) (the kit Streambert
+Native runs on). It needs PS5 Themes 2.01 or newer, and carries 2.05, which it starts when none is running. To install it, see
+[Themes App](../README.md#themes-app) in the main README.
+
+![The Themes page: your themes in a row, the one in focus behind them, and a code that opens it in the manager on a phone](../docs/screenshots/app-themes.jpg)
 
 Three pages, on L1 and R1:
 
@@ -15,6 +23,13 @@ Three pages, on L1 and R1:
   what the plugin said, why it didn't work.
 - **Settings.** The web manager's settings, from the console: notifications, who can open the manager, storage,
   the plugin's log, updates from GitHub and versions; and the app's own, its background music (Sound).
+
+| Applying | Activity | Settings |
+|---|---|---|
+| ![A theme being applied: what the console is doing, and how far it has got](../docs/screenshots/app-applying.jpg) | ![Activity: each thing the app did, newest first, with what came of it](../docs/screenshots/app-activity.jpg) | ![Settings, Sound: the app's background music, on](../docs/screenshots/app-settings-sound.jpg) |
+
+These screens are drawn on a computer by `build.sh shots`, with a made-up address and device, plain discs in place
+of the console's button icons, and Inter in place of the console's font.
 
 Its buttons are the console's own icons, read from the plugin. Its interface sounds are Kenney's Interface Sounds
 (CC0, [kenney.nl](https://kenney.nl)), and its move sound is Universfield's "UI Interface 03". Its background music is
@@ -155,3 +170,40 @@ required, but not to be handed out on their own. The release's app carries them;
   web manager's drawing only.
 - With PS5 Themes 2.02 or older it shows the pictures the web manager kept, made once the manager has opened after
   the theme changed, on a phone or computer.
+
+## Why it is built this way
+
+The reasons, the problems met and how it is checked are in the main documentation:
+
+- [Design decisions](../docs/decisions.md#a-native-app-and-only-a-remote-control): why a native app, and why only a
+  remote control; why offline at one fixed address; why it starts only its own copy of the plugin; why the preview is
+  drawn twice and checked; how updates are checked; which sounds it may ship.
+- [Architecture](../docs/architecture.md#the-themes-app): its parts, threads, limits, and what it asks of the plugin.
+- [Challenges](../docs/challenges.md#an-app-the-console-wouldnt-start): an app the console wouldn't start, one that
+  ran out of memory, a tile that kept its old picture, starting the plugin, and the console's look.
+- [Testing](../docs/testing.md): `build.sh check`, `check_scene.py` and `check_imports.py`.
+
+## References and credits
+
+- [ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui), by BlackBearReloaded (GPL-3.0-or-later):
+  the kit the app is built on (drawing, sound, controller, packaging), with the
+  [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) and Sean Barrett's
+  [stb](https://github.com/nothings/stb) (stb_truetype and stb_image) it brings.
+- [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus), by drakmor: installs the app from
+  `/data/homebrew`.
+- etaHEN, by LightningMods and its contributors ([GronedWaffel's unified build](https://github.com/GronedWaffel/etahen-11.00-13.60)),
+  and its ELF loader on port 9021, through which the app starts the plugin.
+- Updates: modelled on [PS5SX2](https://github.com/Swordpdf/PS5SX2)'s updater, by Swordpdf (GPL-3.0); downloaded by
+  the plugin with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), trusting Mozilla's certificate authorities as
+  [curl's CA bundle](https://curl.se/docs/caextract.html) has them.
+- [Inter](https://github.com/rsms/inter), by Rasmus Andersson (SIL Open Font License, `Inter-LICENSE.txt` beside the
+  fonts): the app's text where the console's font can't be read.
+- QR codes: ISO/IEC 18004, laid out as
+  [Project Nayuki's QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) does it; read back in the
+  checks with [ZBar](https://github.com/mchehab/zbar).
+- Sounds: [Kenney](https://kenney.nl)'s Interface Sounds (CC0); "UI Interface 03" by Universfield and "Atmosphere
+  soundscape" by AudioPapkin, on [Pixabay](https://pixabay.com) (see [Sounds and music](#sounds-and-music)); the
+  music made ready with [FFmpeg](https://ffmpeg.org/) and libvorbis.
+- The look: measured on the console itself (13.42), from its own Settings and home screen and the pictures and
+  sounds in its interface file, read with PS5 Themes. None of the console's files are in the app: its pictures,
+  icons and fonts are read from the console while the app runs.

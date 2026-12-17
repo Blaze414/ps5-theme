@@ -1,6 +1,6 @@
 # Design decisions
 
-The hard choices in the plugin, each with what forced it, what else was considered, and what it costs. For
+The hard choices in the plugin and the Themes App, each with what forced it, what else was considered, and what it costs. For
 contributors weighing a change: if it undoes one of these, the reasons are here. The parts and threads are in
 [Architecture](architecture.md); the problems met along the way, in [Challenges](challenges.md). Part of the
 [PS5 Themes](../README.md#documentation) documentation.
@@ -25,6 +25,12 @@ contributors weighing a change: if it undoes one of these, the reasons are here.
 - [Discard by swapping folders, under a lock of its own](#discard-by-swapping-folders-under-a-lock-of-its-own)
 - [Two clocks](#two-clocks)
 - [Screenshots for the docs, read-only and without Sony's pictures](#screenshots-for-the-docs-read-only-and-without-sonys-pictures)
+- [A native app, and only a remote control](#a-native-app-and-only-a-remote-control)
+- [The app works offline, at one fixed address](#the-app-works-offline-at-one-fixed-address)
+- [The app starts only its own copy of the plugin](#the-app-starts-only-its-own-copy-of-the-plugin)
+- [The preview drawn twice, kept the same by a check](#the-preview-drawn-twice-kept-the-same-by-a-check)
+- [Updates checked against GitHub's checksums, not a key](#updates-checked-against-githubs-checksums-not-a-key)
+- [Sounds and music the project may ship](#sounds-and-music-the-project-may-ship)
 
 ## Overlays, never writes
 
@@ -306,9 +312,127 @@ repository.
 
 **Decision.** `tools/docshots.mjs` takes them from a console's manager in a headless browser, refusing every request
 that would change something, and answers every picture of the console's, every game's, and every system tile's icon
-styled from the console's own, with a striped stand-in.
+styled from the console's own, with a striped stand-in; the account's profile picture with a plain disc; and a theme's
+kept home screen and Control Center pictures, drawn from all of those, with the theme's own background (2.06).
 
 **Considered.** Screenshots by hand (one forgotten picture is enough); mock data (the docs would show what the
 manager doesn't do).
 
 **Costs.** The stand-ins show where a picture would be, not the picture.
+
+## A native app, and only a remote control
+
+**Context.** The manager is a web page: on the console it opens in the browser behind the Themes tile, with a
+pointer moved by the stick, and choosing a theme from the sofa meant a phone or a computer. People wanted to pick,
+preview and apply a theme with the controller, the way the console's own Settings work, without opening the manager
+separately.
+
+**Decision.** The Themes App (`app/`) is a native app, title PPSA97103, built on
+[ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui) (OpenGL, on the
+[PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk), both pinned by the kit), installed as homebrew by
+[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus). It is only a remote control: it reads the plugin's
+status and asks it to apply or to change a setting over the same HTTP API the manager uses. It has no kernel access,
+makes no mounts and writes nothing of the system's; the plugin stays the only program that does, with every rule on
+this page.
+
+**Considered.** A better page in the console's browser (still a pointer, and no sounds or focus like the console's
+own). The UI inside the plugin, drawn in the home screen (code in the home screen: see
+[No code in the home screen](#no-code-in-the-home-screen)). A C# app on
+[SharpProspero](https://github.com/SvenGDK/SharpProspero), tried first: its packages didn't start on the test console
+(see [An app the console wouldn't start](challenges.md#an-app-the-console-wouldnt-start)), and its runtime runs on a
+borrowed thread.
+
+**Costs.** A second program to build, test and release, on a kit pinned to one commit. Installing it needs
+ShadowMountPlus. The app can do only what the API offers, and the plugin must be running (the app starts it when it
+isn't: see [The app starts only its own copy of the plugin](#the-app-starts-only-its-own-copy-of-the-plugin)).
+
+## The app works offline, at one fixed address
+
+**Context.** With **Connect to the Internet** off, the console also leaves the local network, so a phone can't reach
+the manager. A remote control that needs a network, a name lookup or a Sony server would fail exactly then.
+
+**Decision.** The app talks only to `127.0.0.1:8095`, the plugin on the same console, an address fixed in its code
+and not a setting. Every request has a timeout and a size cap, and an answer that is cut short or isn't the JSON
+expected counts as no answer. Its code, sounds and fallback font (Inter) are inside it; pictures, icons and the
+console's own font come from the console, through the plugin or its font folder. The plugin treats a
+request from the console itself as the console's (see [Security](security.md#who-can-reach-the-plugin)), so no code
+or device list is involved.
+
+**Considered.** A setting for the address (one more thing to get wrong, and a way to point the app at another
+machine).
+
+**Costs.** No feature that needs the internet in the app itself; updates from GitHub are the plugin's work, done
+only when asked (see [Updates checked against GitHub's checksums, not a key](#updates-checked-against-githubs-checksums-not-a-key)).
+
+## The app starts only its own copy of the plugin
+
+**Context.** A plugin started from a payload loader runs until the console restarts. After a restart without etaHEN's
+auto-start, or after the plugin stopped, the app has nothing to talk to.
+
+**Decision.** The app carries the plugin it was built with (`assets/payload/ps5-theme.elf`); its SHA-256 and version
+are built into the app and checked before every start. After about three seconds with no answer, the app hands it to
+the payload loader on `127.0.0.1:9021`, at most twice while it is open. It does this only when the plugin never
+answered since the app opened: a plugin seen and then lost (stopped on purpose, or taken down by its crash guard) is
+reported, and started only when Cross is pressed. The plugin decides whether it may run: a copy started while another
+is starting, or while a newer one runs, leaves it alone and exits (2.03).
+
+**Considered.** Starting whatever `ps5-theme.elf` is found on the console (any file there would run as the plugin);
+starting it over and over (fighting a crash guard or a deliberate stop).
+
+**Costs.** The app's copy is as new as the app; a newer plugin is never replaced by it, and an older one only when
+Cross is pressed.
+
+## The preview drawn twice, kept the same by a check
+
+**Context.** The manager draws a theme's home screen and Control Center from the console's own pictures, rows and
+fonts (`web/js/lib/homescreen.js`, `web/js/preview/control-center.js`). The app needs the same preview, full screen,
+with no browser.
+
+**Decision.** The app draws it itself, live, by the same rules (`app/src/screen/live_draw.cpp`,
+`app/src/themes/home.cpp`), from the same answers of the plugin: the console's app database, its pictures at 1920
+wide, the theme's files and font, the account's profile picture and the console's time. `app/tools/check_scene.py`
+compares the 80 measured values the two share (positions, sizes, opacities, colours, the Control Center's icons) and
+fails until both sides agree.
+
+**Considered.** Showing the pictures the manager keeps (2.02: correct only once the manager had opened since the
+theme changed, which needed a phone again); a web view (the kit has no browser engine).
+
+**Costs.** Two drawings to keep in step; the check catches a changed number, not a changed rule.
+
+## Updates checked against GitHub's checksums, not a key
+
+**Context.** Updating meant copying files by FTP. The manager and the app needed to install a new release
+themselves, from a console with no other tools, safely.
+
+**Decision.** Modelled on [PS5SX2](https://github.com/Swordpdf/PS5SX2)'s updater (by Swordpdf, GPL-3.0): the newest release, not a draft or a
+pre-release, with a version for a tag; each file taken only with the size and SHA-256 GitHub lists for it, and
+checked against both before anything is written; downloads over [Mbed TLS](https://github.com/Mbed-TLS/mbedtls),
+pinned by checksum in the `Dockerfile`, against Mozilla's list of certificate authorities
+([curl's copy](https://curl.se/docs/caextract.html)). The app's update is written beside its files and renamed into
+place after the app has closed, `eboot.bin` last, with a record that finishes a cut-off update at the next start. The
+write guard allows nothing else under `/data/homebrew` (see
+[Updates from GitHub](how-it-works.md#updates-from-github)).
+
+**Considered.** Signing releases with a key of the project's (a key to keep safe for good, and no updates at all if
+it is lost); downloads over plain HTTP (anyone on the network could swap a file).
+
+**Costs.** Whoever controls the repository's releases controls the updates; nothing installs without a press.
+
+## Sounds and music the project may ship
+
+**Context.** The app needs sounds for moving, selecting and going back, like the console's own. The console's are
+Sony's (read from `PUI_UI3.rco`) and can't be shipped. Sounds made from code, tried in 1.7 and 1.8, were judged
+artificial.
+
+**Decision.** Six sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0), a move sound and background music
+from [Pixabay](https://pixabay.com) (Universfield's "UI Interface 03" and AudioPapkin's "Atmosphere soundscape"), each
+set to the console's levels as measured from its own sounds. The
+[Pixabay Content License](https://pixabay.com/service/license-summary/) allows them inside the app but not on their
+own, so the release's app carries them and the repository doesn't
+([Sounds and music](../app/README.md#sounds-and-music) says where to get them). The kit's 3 % pitch jitter is off:
+each sound plays at its own pitch.
+
+**Considered.** The console's own sounds read at run time through the plugin (Sony's sounds playing in another
+program); packs whose licences forbid redistribution or ask for terms not read.
+
+**Costs.** A build from the repository needs two downloads first.

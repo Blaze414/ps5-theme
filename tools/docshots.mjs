@@ -8,7 +8,8 @@
 // (/api/ui-icon) are refused, so the page draws its own; every picture read from the console's files
 // (/api/asset?path=<picture>, /api/asset/picture) is answered with a neutral stand-in, the same size where it
 // matters; textures and the 30th Anniversary theme's pictures likewise, and so are a theme's styled system-tile icons
-// (the icon style makes them from the console's own glyphs). The theme's own pictures (the author's test themes) are
+// (the icon style makes them from the console's own glyphs). The profile picture is stood in too, and a theme's kept home screen and Control
+// Center pictures (drawn from the console's own) show the theme's own background instead. The theme's own pictures (the author's test themes) are
 // shown as they are.
 //
 // The manager is opened at PS5_THEME_URL (http://<console-ip>:8095) in BROWSER (any Chromium: Chrome, Edge, Brave),
@@ -120,6 +121,15 @@ ws.onmessage = async e => {
     if (/^\/api\/theme\/(preview|file|source)$/.test(path) && id === "playstation-30th-anniversary" &&
         (path !== "/api/theme/file" || /\.(png|jpe?g|webp|dds|svg)$/i.test(asset))) {
       return await reply(requestId, 200, STAND_IN_WIDE, "image/png");
+    }
+    /* The console's profile picture (the account's own), and a theme's kept home screen and Control Center pictures
+       (its card and the Themes app's preview): those were drawn in a browser from the console's own pictures and the
+       games' icons, so the theme's own background stands in for them. */
+    if (path === "/api/avatar") return await reply(requestId, 200, STAND_IN, "image/png");
+    if (path === "/api/theme/preview" && ["", "home", "cc"].includes(url.searchParams.get("kind") || "")) {
+      const own = await fetch(`${CONSOLE}/api/theme/preview?id=${encodeURIComponent(id)}&kind=background`);
+      return own.ok ? await reply(requestId, 200, Buffer.from(await own.arrayBuffer()), own.headers.get("content-type") || "image/jpeg")
+                    : await reply(requestId, 200, STAND_IN_WIDE, "image/png");
     }
     if (path === "/api/status" && staged) {
       const s = await (await fetch(`${CONSOLE}/api/status`)).json();   /* a GET of our own, then shown changed */

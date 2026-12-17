@@ -64,6 +64,11 @@ The problems met while building this, and how each was solved. Part of the [PS5 
 - [A manager anyone on the network could open](#a-manager-anyone-on-the-network-could-open)
 - [Small things that confused people](#small-things-that-confused-people)
 - [Testing without the console](#testing-without-the-console)
+- [An app the console wouldn't start](#an-app-the-console-wouldnt-start)
+- [An app that ran out of memory](#an-app-that-ran-out-of-memory)
+- [A tile that kept its old picture](#a-tile-that-kept-its-old-picture)
+- [Starting the plugin from the app](#starting-the-plugin-from-the-app)
+- [A preview without the console's look](#a-preview-without-the-consoles-look)
 
 ## Writing to a read-write system partition
 
@@ -1359,3 +1364,53 @@ checked afterwards against what must always hold: the console showing exactly
 the applied theme, every overlay recorded, nothing left behind. It is run
 under ThreadSanitizer too, and repeated. How the bugs of 1.77 to 1.80 were
 hunted is in [Testing](testing.md#how-the-bugs-were-found).
+
+## An app the console wouldn't start
+
+The first Themes App was written in C# on
+[SharpProspero](https://github.com/SvenGDK/SharpProspero). Its package installed, but the console said "Can't start
+the game or app" (CE-100008-9). Every homebrew app that runs on the console is a plain `eboot.bin` with a
+`libc.prx` beside it, mounted from `/data/homebrew/<title>`; repacking it that way still failed. The cause was
+imports that bound to nothing: a few functions the console doesn't publish where the build expected them
+(`waitpid` is in `libkernel`, not `libScePosix`), and every C library function landing on the stand-in
+`libc.prx`'s placeholder, which returns zero. **Solution:** `app/tools/check_imports.py`, which checks every import
+of an app against the console's own modules (read once, kept outside the repository); it passes the homebrew apps
+that start and failed this one on four. The app was then rebuilt in C++ on
+[ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui), whose apps start; all its imports bind,
+none from the network library.
+
+## An app that ran out of memory
+
+App 1.4 closed by itself on the second preview. The console's log showed an illegal instruction in `operator new`:
+the app is built without C++ exceptions, so an allocation that fails stops the app there. Its heap was 64 MiB and
+a preview needs about 55: a full-size picture (8.4 MB) copied while another was held. **Solution (1.5):** the kit's
+128 MiB heap; a picture is resized straight from what arrived, with no copy in between, and an answer's memory is
+set aside from its length once. Checked on the console: twelve previews opened and closed, memory in use flat at
+about 30 MiB, the most 56 of 128.
+
+## A tile that kept its old picture
+
+A new app with a new tile picture, home-screen picture or sound showed the old ones. The system copies an app's
+`sce_sys` into a folder of its own when the app is installed, and the home screen reads that copy, which no
+program should write. **Solution:** a new tile picture or sound needs the app installed again: in ShadowMountPlus,
+uninstall it (the folder in `/data/homebrew` stays), and it is registered again at its next scan, with the new
+pictures. Updates from GitHub never change `sce_sys`, so they need none of this.
+
+## Starting the plugin from the app
+
+The app starts the plugin it carries by sending it to the payload loader on `127.0.0.1:9021`. If the loader closes
+the connection early, the next write raises SIGPIPE, which ends the sending program: the app would close as it
+started the plugin (the plugin's stop tool had died the same way in 1.94, holding its lock). **Solution:** the app
+sends with `MSG_NOSIGNAL`, so a closed connection is an error it reports; the app's host checks close the
+connection early, and without it they end with SIGPIPE (exit 141). The app also starts the plugin only when nothing answered since it opened, at most twice,
+and only its own copy, checked by SHA-256 (see
+[Design decisions](decisions.md#the-app-starts-only-its-own-copy-of-the-plugin)).
+
+## A preview without the console's look
+
+The console's Appearance setting (Default or a PlayStation look) changes the home screen's pieces. The app guessed
+the look from the theme's files, and took Default whenever a theme changed a background, so themes made for the
+PlayStation 2 look showed none of its pieces. **Solution (plugin 2.04, app 1.5):** the plugin reads the look from
+the console's settings and reports it in its status (`look`), and the app draws with it (the manager's preview has
+a choice of look instead). A theme made
+for another look says so in the preview, with where to change it on the console.
