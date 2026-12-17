@@ -9,6 +9,7 @@
 #define STOP_MARKER "PS5THEME-STOP-VERSION:"
 
 int running_copy(int self);
+int locked_copy_version(int *seconds_before);   /* as the copy holding the lock recorded it, or -1 */
 /* One request to the copy answering on this console's web port (`out`: its reply); 0 on a 200 reply. */
 int local_request(const char *method, const char *path, char *out, size_t size);
 int title_mount_point(const char *on);

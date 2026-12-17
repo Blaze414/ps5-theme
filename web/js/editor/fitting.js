@@ -130,7 +130,7 @@ function stepsHtml(id) {
 /* When a part's change shows on the console, where it isn't as soon as the theme is applied. */
 const SHOWS_WHEN = {
   fonts: ["After rest mode", "The home screen reads its fonts as it starts: apply, then put the console in rest mode and wake it."],
-  appearance: ["After rest mode", "Shows once that look is chosen in Settings > Appearance and Sound, after rest mode."],
+  appearance: ["After rest mode", "Shows once that look is chosen in Settings > System > Appearance > Appearance and Sound, after rest mode."],
   interface: ["After rest mode", "The interface reads these pictures as it starts: apply, then put the console in rest mode and wake it."],
   tiles: ["Home row after rest mode", "The Game Library shows a new icon at once; the home row after rest mode."],
   titles: ["Home row after rest mode", "The Game Library shows a new picture at once; the home row after rest mode."],

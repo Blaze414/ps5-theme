@@ -55,7 +55,7 @@ list_files(strbuf_t *sb, const char *root, const char *rel, int *first, int *cou
         *first = 0;
         SB_LIT(sb, "{\"path\":");
         sb_json_str(sb, child_rel);
-        sb_printf(sb, ",\"size\":%lld}", (long long)st.st_size);
+        sb_printf(sb, ",\"size\":%lld,\"time\":%lld}", (long long)st.st_size, (long long)st.st_mtime);
       }
       (*count)++;
     }
@@ -168,6 +168,19 @@ api_status(request_t *req) {
   sb_json_str(&sb, fw);
   SB_LIT(&sb, ",\"ip\":");
   sb_json_str(&sb, ip);
+  /* the console's time zone, seconds east of UTC (the Themes app's C library has no local time) */
+  time_t now = time(NULL);
+  struct tm lt, ut;
+  long tz = 0;
+  if(localtime_r(&now, &lt) && gmtime_r(&now, &ut)) {
+    int days = lt.tm_year != ut.tm_year ? (lt.tm_year > ut.tm_year ? 1 : -1) : lt.tm_yday - ut.tm_yday;
+    tz = days * 86400L + (lt.tm_hour - ut.tm_hour) * 3600L + (lt.tm_min - ut.tm_min) * 60L;
+  }
+  sb_printf(&sb, ",\"tz\":%ld", tz);
+  char look[16];
+  console_look(look, sizeof(look));
+  SB_LIT(&sb, ",\"look\":");
+  sb_json_str(&sb, look);
   SB_LIT(&sb, ",\"active\":");
   sb_json_str(&sb, active);
   SB_LIT(&sb, ",\"applied\":");
@@ -250,12 +263,13 @@ api_status(request_t *req) {
       for(int i = 0; i < ms.tracks; i++) { int s = ms.seq[i]; sb_printf(&sb, "%s%d", i ? "," : "", s == 1 ? ms.end_ms : ms.track_end_ms[s - 1]); }
       SB_LIT(&sb, "]");
       char cover[PATH_MAX];
-      long long cover_time, home_time = 0;
+      long long cover_time, home_time = 0, cc_time = 0;
       const char *cover_kind = shown_preview(e->d_name, cover, sizeof(cover), &cover_time);
       struct stat hst;   /* (the home screen picture: the page draws one for a theme that has none) */
       if(!preview_path(e->d_name, "home", cover, sizeof(cover)) && !stat(cover, &hst) && S_ISREG(hst.st_mode)) home_time = (long long)hst.st_mtime;
-      sb_printf(&sb, ",\"cover\":\"%s\",\"coverTime\":%lld,\"homeTime\":%lld,\"unsaved\":%s}", cover_kind, cover_time,
-                home_time, theme_unsaved(e->d_name) ? "true" : "false");
+      if(!preview_path(e->d_name, "cc", cover, sizeof(cover)) && !stat(cover, &hst) && S_ISREG(hst.st_mode)) cc_time = (long long)hst.st_mtime;
+      sb_printf(&sb, ",\"cover\":\"%s\",\"coverTime\":%lld,\"homeTime\":%lld,\"ccTime\":%lld,\"unsaved\":%s}", cover_kind,
+                cover_time, home_time, cc_time, theme_unsaved(e->d_name) ? "true" : "false");
     }
     closedir(d);
   }

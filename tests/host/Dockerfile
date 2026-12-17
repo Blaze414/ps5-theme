@@ -6,9 +6,21 @@
 #   tests/host/run.sh emulated
 FROM ubuntu:24.04 AS base
 
+# Mbed TLS as the plugin's own build has it (the Dockerfile at the top), and openssl for the rig's stand-in GitHub.
+ARG MBEDTLS_VERSION=3.6.8
+ARG MBEDTLS_SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gcc libc6-dev make python3 zstd nodejs \
+      ca-certificates wget bzip2 openssl \
  && rm -rf /var/lib/apt/lists/*
+
+RUN wget -q -O /tmp/mbedtls.tar.bz2 \
+      https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VERSION}/mbedtls-${MBEDTLS_VERSION}.tar.bz2 \
+ && echo "${MBEDTLS_SHA256}  /tmp/mbedtls.tar.bz2" | sha256sum -c - \
+ && mkdir /opt/mbedtls \
+ && tar -xjf /tmp/mbedtls.tar.bz2 -C /opt/mbedtls --strip-components=1 \
+ && rm /tmp/mbedtls.tar.bz2
 
 WORKDIR /src
 COPY src/ src/

@@ -11,7 +11,7 @@ How to change the PlayStation 1 to 4 Appearance themes' artwork, what it needs, 
 - [How it depends on the anniversary assets](#how-it-depends-on-the-anniversary-assets)
 - [How the Appearance textures are made](#how-the-appearance-textures-are-made)
 
-The 30th anniversary Appearance themes (**Settings > Appearance and Sound**:
+The 30th anniversary Appearance themes (**Settings > System > Appearance > Appearance and Sound**:
 PlayStation, PlayStation 2, 3 and 4) each have three pieces of artwork a
 theme can replace (version 1.56 and later):
 
@@ -103,7 +103,7 @@ text (a screenshot taken on the console).*
 7. **Save** the theme (the bar at the bottom) when you are happy, or
    **Discard** to go back to the last save.
 8. **Apply**, then select the same Appearance theme in
-   **Settings > Appearance and Sound** if it isn't, and put the console in
+   **Settings > System > Appearance > Appearance and Sound** if it isn't, and put the console in
    **rest mode** and wake it. Press the PS button for the Control Center, and
    look at the home screen for the artwork. The manager says this after every
    change to a piece (attach, option change or reset), and the console shows
@@ -148,7 +148,7 @@ they are the same on every device you edit it from and go with an export.
   have not been checked.
 - **The anniversary Appearance themes must be on the console** (their
   textures in `/system/vsh_asset`; see [below](#how-it-depends-on-the-anniversary-assets)), and the one whose pieces you
-  replaced must be selected in **Settings > Appearance and Sound**. Pieces of
+  replaced must be selected in **Settings > System > Appearance > Appearance and Sound**. Pieces of
   another theme are not drawn.
 - **Apply the theme**, then put the console in **rest mode** and wake it. The
   interface reads these files as it starts.
@@ -277,7 +277,7 @@ Sony's own 30th anniversary Appearance themes already ship in
   console makes a fresh one.
 - **A piece shows only with its own Appearance theme.** The pieces exist per
   theme (`ps`, `ps2`, `ps3`, `ps4`) and the home screen draws the ones of the
-  theme selected in **Settings > Appearance and Sound**. Replacing the PS2
+  theme selected in **Settings > System > Appearance > Appearance and Sound**. Replacing the PS2
   pieces changes nothing while another theme is selected.
 - **Sony can change them.** The names, sizes and formats above are those of
   13.42, where they were tested. The plugin checks each file against the
@@ -290,7 +290,7 @@ Sony's own 30th anniversary Appearance themes already ship in
 How to change them is in [Appearance themes](#); this is
 how it works.
 
-The 30th anniversary Appearance themes (**Settings > Appearance and Sound**:
+The 30th anniversary Appearance themes (**Settings > System > Appearance > Appearance and Sound**:
 PlayStation, PlayStation 2, 3 and 4) draw their artwork from DDS textures in
 `/system/vsh_asset`, not the `vsh_asset` folder under `/system_ex`:
 `control_center_<theme>_bottom.dds` is the panel behind the Control Center's
@@ -364,7 +364,7 @@ them.
 | The artwork: 12 textures, three per theme | `/system/vsh_asset/control_center_<theme>_bottom.dds`, `control_center_<theme>_top.dds` and `homeui_<theme>.dds`, `<theme>` being `ps`, `ps2`, `ps3` or `ps4` |
 | The rest of that folder | the Welcome hub's backgrounds (22 JPEGs with thumbnails, 6 MP4s with thumbnails and placeholders) and a few PNGs (emoji, privacy and play-style pictures): 86 files, about 60 MB |
 | The colours: one palette per theme, and one for the default look | `/system_ex/vsh_asset/Sce.PlayStation.PUI_UI3.rco`, the interface's resource file: file entries `color_ps1` to `color_ps4` (named `ps1` where the textures say `ps`) and `color_default`, type `color` |
-| The previews in **Settings > Appearance and Sound** | `/system_ex/rnps/apps/NPXS40008/assets/src/modules/system/appearance/assets/texture/30thAnniv_Settings_Preview_<PS\|PS2\|PS3\|PS4\|PS5>_<CC\|list>.png`: for each theme, a picture of its Control Center (`CC`) and of its list |
+| The previews in **Settings > System > Appearance > Appearance and Sound** | `/system_ex/rnps/apps/NPXS40008/assets/src/modules/system/appearance/assets/texture/30thAnniv_Settings_Preview_<PS\|PS2\|PS3\|PS4\|PS5>_<CC\|list>.png`: for each theme, a picture of its Control Center (`CC`) and of its list |
 
 `/system/vsh_asset` is the `/system` partition's own folder, not the
 `/system_ex/vsh_asset` that holds the home backgrounds (there is a third,

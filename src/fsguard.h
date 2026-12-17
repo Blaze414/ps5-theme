@@ -47,6 +47,13 @@ uint64_t fs_tree_bytes(const char *path);   /* the files under it, never through
 /* Replace an installed copy of ps5-theme (etaHEN's or Payload Manager's folders), checked first. */
 int  fs_replace_payload(const char *path, const void *data, size_t len, int (*check)(const char *tmp));
 
+/* The Themes App's files (APP_FOLDER): `rel` is "eboot.bin" or a file under "assets/", nothing else. A new copy is
+   written beside the file it replaces as "<name>.ps5theme-new" (synced, with the old one's mode), put in place by a
+   rename, or deleted. fs_app_commit: 0 once it is in place, also when it was already. */
+int  fs_app_stage(const char *rel, const void *data, size_t len);
+int  fs_app_commit(const char *rel);
+int  fs_app_discard(const char *rel);
+
 uint32_t crc32_update(uint32_t crc, const void *buf, size_t len);
 int  fs_crc32_file(const char *path, uint32_t *crc, uint64_t *size);
 

@@ -6,3 +6,8 @@ build-meta/
 .DS_Store
 tests/fuzz/out/
 __pycache__/
+app/out/
+# Pixabay's licence allows these inside the app, not on their own (app/README.md says where to get them).
+app/assets/sfx/universfield-*.mp3
+app/assets/sfx/glass/focus_01.wav
+app/assets/music/*.ogg

@@ -80,17 +80,18 @@ api_get_music(request_t *req) {
 }
 
 /* A theme's preview picture for the library: its home screen as the console would show it, drawn by the page from
-   the console's own row of games and apps (home.jpg), made from its background (preview.jpg), or chosen
-   by the user (picture.jpg, shown first). None is ever applied to the console. The same store keeps the picture an
-   icon style puts behind the games' and apps' icons (icon-backdrop.jpg), kept so the style can make the
-   icons of games installed later. */
+   the console's own row of games and apps (home.jpg), made from its background (preview.jpg), or chosen by the user
+   (picture.jpg, shown first). The page draws the theme's Control Center beside its home screen (cc.jpg), for the
+   Themes app's full-screen preview; it is never the card's picture. None is ever applied to the console. The same
+   store keeps the picture an icon style puts behind the games' and apps' icons (icon-backdrop.jpg), kept so the
+   style can make the icons of games installed later. */
 #define PREVIEW_MAX_BYTES (4u << 20)
 #define PREVIEW_MAX_SIDE  4096
 
 /* The pictures the page makes by itself from what the theme has: never a change of yours, so never kept for Discard. */
 static int
 preview_made(const char *kind) {
-  return !strcmp(kind, "background") || !strcmp(kind, "home");
+  return !strcmp(kind, "background") || !strcmp(kind, "home") || !strcmp(kind, "cc");
 }
 
 /* The picture the library shows for a theme: "picture", "home", "background" or "". */
@@ -140,7 +141,7 @@ api_put_preview(request_t *req) {
   get_param(req->query, "id", id, sizeof(id));
   get_param(req->query, "kind", kind, sizeof(kind));
   if(!theme_exists(id)) return respond_error(req->fd, 404, "no such theme");
-  if(preview_path(id, kind, dst, sizeof(dst))) return respond_error(req->fd, 400, "kind: background, home, picture or iconbg");
+  if(preview_path(id, kind, dst, sizeof(dst))) return respond_error(req->fd, 400, "kind: background, home, cc, picture or iconbg");
   if(req->content_length <= 0) return respond_error(req->fd, 400, "empty upload");
   if((uint64_t)req->content_length > PREVIEW_MAX_BYTES) {
     return respond_error(req->fd, 413, "the preview picture is larger than 4 MB");
@@ -166,7 +167,7 @@ api_delete_preview(request_t *req) {
   get_param(req->query, "id", id, sizeof(id));
   get_param(req->query, "kind", kind, sizeof(kind));
   if(!theme_exists(id)) return respond_error(req->fd, 404, "no such theme");
-  if(preview_path(id, kind, path, sizeof(path))) return respond_error(req->fd, 400, "kind: background, home, picture or iconbg");
+  if(preview_path(id, kind, path, sizeof(path))) return respond_error(req->fd, 400, "kind: background, home, cc, picture or iconbg");
   themes_lock();
   int rc = access(path, F_OK) || (!preview_made(kind) && keep_snapshot(id)) || fs_unlink(path);
   themes_unlock();

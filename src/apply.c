@@ -804,7 +804,7 @@ same_tree(const char *live, const char *copy, int depth) {
       uint64_t za, zb;
       ret = fs_crc32_file(a, &ca, &za) || fs_crc32_file(b, &cb, &zb) || ca != cb || za != zb ? -1 : 0;
     }
-    if(ret) log_err("stock copy: %s differs from %s", b, a);
+    if(ret) log_msg("stock copy: %s differs from %s", b, a);   /* (the callers say what that means) */
   }
   closedir(d);
   return ret;

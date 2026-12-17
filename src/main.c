@@ -25,6 +25,7 @@
 #include "prefs.h"
 #include "running.h"
 #include "shellui.h"
+#include "software.h"
 #include "status.h"
 #include "store.h"
 #include "theme.h"
@@ -37,6 +38,7 @@
 #define HANDOFF_ASK_SECONDS  30    /* for a newer copy this one started to ask to take over */
 
 #define TAKEOVER_ASK_SECONDS 10    /* for the running copy's web server to answer */
+#define STARTING_SECONDS     120   /* a copy younger than this that doesn't answer yet is starting, not stuck */
 #define WEB_STACK_SIZE   (1024 * 1024)
 
 static atomic_int tile_done;
@@ -106,6 +108,7 @@ run(void) {
   else if(!borrowed) log_msg("its root folder was the console's already when it started (the loader's); nothing to put back when it exits");
   else log_err("its own root folder couldn't be read, so it can't be put back when this copy exits; restart the console after a few updates or stops");
   log_sync();
+int starting_s = STARTING_SECONDS;
 #ifdef TEST_HOOKS
   /* Shorter crash-loop windows ("fast,slow" seconds, and how long a home
      screen is up for its exit to count as rest mode), so the tests needn't
@@ -118,6 +121,8 @@ run(void) {
   if(left_s > 0) shellui_left_ms = left_s * 1000;
   const char *called_off = getenv("PS5THEME_TEST_CALLED_OFF_MS");   /* (and how long before a rest counts as called off) */
   if(called_off && atoi(called_off) > 0) shellui_called_off_ms = atoi(called_off);
+  const char *starting = getenv("PS5THEME_TEST_STARTING_S");          /* (and how young a silent copy is starting) */
+  if(starting) starting_s = atoi(starting);
 #endif
 
   /* One copy at a time. A newer copy takes over from an older one (an
@@ -133,6 +138,14 @@ run(void) {
       log_msg("ps5-theme %d.%02d is already running; this copy exits", running / 100, running % 100);
       return 0;
     }
+    /* Not answering: stuck, or still starting (sent twice, by the Themes app and a loader, say). A newer copy is
+       never replaced by this one, nor one of the same version that started less than STARTING_SECONDS ago. */
+    int before = 0, locked = running < 0 ? locked_copy_version(&before) : -1;
+    if(locked > mine || (locked == mine && before < starting_s)) {
+      log_msg("ps5-theme %d.%02d holds the lock (started %d s before this copy) and doesn't answer yet; this copy "
+              "exits", locked / 100, locked % 100, before);
+      return 0;
+    }
     if(take_over(running)) {
       log_err("the running copy did not hand over; this copy exits");
       notify("ps5-theme: the running copy did not hand over. Start ps5-theme-stop, then ps5-theme again.");
@@ -146,6 +159,7 @@ run(void) {
   }
   record_running();
   plat_set_name(TITLE_ID);   /* the name etaHEN knows a running plugin by */
+  software_resume();         /* an update of the app cut off by the last copy's end */
   /* Uploads cut off by the last copy's end (a crash, a power loss): none is being received now, as only the copy
      holding the lock receives any. */
   if(fs_is_dir(INCOMING_DIR) && fs_rm_rf_under(BASE_DIR, INCOMING_DIR)) log_err("could not clear %s", INCOMING_DIR);

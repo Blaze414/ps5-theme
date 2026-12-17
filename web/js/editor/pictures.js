@@ -54,15 +54,16 @@ function rcoThemeCacheSet(key, value) {
 /* Whether the theme's copy of a file is at hand (rcoChanges then needs no download). */
 const rcoThemeReady = path => !state.files.has(path) || rcoThemeCache.has(`${state.editId}|${path}|${stamp}`);
 const rcoThemeReading = new Map();
-async function rcoChanges(path) {
+/* What theme `id` (its files: `files`; the one being edited unless said) changes in interface file `path`. */
+async function rcoChanges(path, id = state.editId, files = state.files) {
   const r = await rcoStock(path), out = new Map();
-  if (!r || !state.files.has(path)) return out;
-  const cacheKey = `${state.editId}|${path}|${stamp}`;
+  if (!r || !files.has(path)) return out;
+  const cacheKey = `${id}|${path}|${stamp}`;
   let t;
   if (rcoThemeCache.has(cacheKey)) t = rcoThemeCache.get(cacheKey);
   else {
     if (!rcoThemeReading.has(cacheKey)) {
-      const key = `theme:${path}`, url = `/api/theme/file?${q({ id: state.editId, path })}&v=${stamp}`;
+      const key = `theme:${path}`, url = `/api/theme/file?${q({ id, path })}&v=${stamp}`;
       rcoThemeReading.set(cacheKey, (async () => {
         loadProgress(key, 0);
         let res;

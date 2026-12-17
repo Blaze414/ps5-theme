@@ -61,10 +61,11 @@ int         texture_validate(const char *candidate, const char *stock, char *why
    isn't zstd-compressed. */
 size_t      texture_frame_head(const char *path, uint8_t out[16]);
 const char *texture_format_name(const texture_info_t *t);
-/* A quarter-size picture of a texture (one RGBA pixel per 4x4 block, its opacity-weighted average), for the
-   manager's previews: BC7, BC1 and 8-bit RGBA/BGRA. 0 with *rgba malloc'd (the caller frees). */
-int         texture_preview(const char *path, uint8_t **rgba, uint32_t *w, uint32_t *h);
-int         texture_preview_mem(const uint8_t *d, size_t len, uint8_t **rgba, uint32_t *w, uint32_t *h);
+/* A picture of a texture for the manager's previews, the smallest of a quarter, half and full size (each pixel the
+   opacity-weighted average of a 4x4, 2x2 or 1x1 square) that is `want` pixels wide (0: a quarter), and not over 4M
+   pixels: BC7, BC1 and 8-bit RGBA/BGRA. 0 with *rgba malloc'd (the caller frees). */
+int         texture_preview(const char *path, uint32_t want, uint8_t **rgba, uint32_t *w, uint32_t *h);
+int         texture_preview_mem(const uint8_t *d, size_t len, uint32_t want, uint8_t **rgba, uint32_t *w, uint32_t *h);
 /* An opaque picture of the stock texture's size written as that texture (its header, its format, every mip):
    BC7 or BC1, uncompressed. NULL for anything else. */
 uint8_t    *texture_encode_like(const uint8_t *stock, size_t stock_len, const uint8_t *rgba, size_t *out_len);

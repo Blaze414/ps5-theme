@@ -58,7 +58,10 @@ enforced, not assumed. Every write the plugin makes goes through
 `src/fsguard.c`:
 
 - A write is allowed only when the path is inside `/data/ps5-theme/` or the
-  tile's `/user/app/THEM00001/`.
+  tile's `/user/app/THEM00001/`. The one exception (since 2.03) is the Themes
+  App's own update: only `/data/homebrew/PPSA97103/`, and in it only
+  `eboot.bin` and files under `assets/`, never its `sce_sys` or `sce_module`
+  (see [Updates from GitHub](#updates-from-github)).
 - **It is made in the folder that was checked** (since 1.88). The folder a
   write lands in is opened from its root one folder at a time: each opened as
   a folder, never through a link. The write, rename, link or delete is then made relative to that
@@ -448,6 +451,11 @@ as long as it runs, and the kernel releases it when the process ends.
   happens to get the same ID is never mistaken for it; the thread name is a
   fallback. Copies before 1.50 end on that signal, which also leaves their
   overlays in place.
+- Since 2.03 the file also holds the running copy's version, and a copy
+  that doesn't answer is left alone when it is newer, or when it is the same
+  version and started less than 2 minutes earlier: it is still starting.
+  The Themes app starts ps5-theme when nothing answers, so it and a loader
+  can start it at the same moment; the second copy then exits.
 - Once it runs, the new copy brings the installed copies up to date (since
   1.62): every ps5-theme build in etaHEN's plugin folders or Payload
   Manager's payload folders that is older than itself is replaced with its
@@ -472,6 +480,54 @@ as long as it runs, and the kernel releases it when the process ends.
 
 **Why:** after rest mode etaHEN's Toolbox is often unavailable, and that was
 the only way to restart a plugin without restarting the console.
+
+## Updates from GitHub
+
+Since 2.03 the plugin can fetch its own update, and the Themes App's, from
+the project's newest release on GitHub (`src/software.c`), the way PS5SX2
+updates itself:
+
+- **What is taken.** The newest release (`/releases/latest`), only if it
+  isn't a draft or a pre-release and its tag is a version (`v2.04`). From it,
+  `ps5-theme.elf` (required) and `PS5ThemesApp-<version>.zip` (optional),
+  each only if GitHub lists it as uploaded, gives its SHA-256, and names it
+  at `https://github.com/Blaze414/ps5-theme/releases/download/<tag>/<name>`.
+  Each field of GitHub's answer is read only where it belongs: a `name` in
+  an uploader, or a tag written in the release notes, is never taken.
+- **What is checked.** The download must match the size and SHA-256 GitHub
+  lists, and `ps5-theme.elf` must be a whole build whose version marker is
+  the release's tag. Nothing the manager or the app sends picks an address,
+  a file or a checksum: they only ask to look, or to install what was found.
+- **The connection** is the plugin's own TLS (Mbed TLS 3.6.8, TLS 1.2 or
+  1.3), checking GitHub's certificate against Mozilla's list of authorities
+  built into the plugin and against its name. The console's own HTTPS
+  libraries fail after the jailbreak, which is why PS5SX2 brings its own too.
+  Redirects are followed only to GitHub's hosts, over HTTPS. Random numbers
+  come only from the kernel. The requests are plain GETs: GitHub sees the
+  console's internet address and `User-Agent: ps5-theme/<version>`, nothing
+  more.
+- **The plugin's update** goes to `/data/ps5-theme/update/ps5-theme.elf`
+  (written beside, synced, then renamed), where the running copy finds it and
+  hands over as with a copy put there by hand (above).
+- **The app's update** is installed first, and only while the app runs from
+  `/data/homebrew/PPSA97103` (found from the folder the system shows as the
+  app's `/app0`). Each file is written beside the one it replaces as
+  `<name>.ps5theme-new`, synced, with the old one's mode. Once the app has
+  closed (it closes itself after asking; at most 90 s), a record of the files
+  (`/data/ps5-theme/app-update`) is marked complete and each is renamed into
+  place, `eboot.bin` last. If the console turns off part way, the next start
+  finishes the renames, or removes the new copies if they weren't all
+  written. `sce_sys` (the app's name, icon and version, read by the system)
+  and `sce_module` are never written.
+- **When.** The app asks the plugin to look when it opens, at most once a
+  day, while **Check for Updates Automatically** is on (Settings, Software
+  Update; on by default). Installing is always a press of Install, twice.
+  A rest stops a download; it is tried again only when asked.
+
+**Trust.** Whoever controls the GitHub account and its releases can ship code
+to every console that installs an update from it, as with any app that updates
+itself. There is no separate signing key: the checks above guard against a
+broken or tampered download on the way, not against a bad release.
 
 ## Stopping without a restart
 

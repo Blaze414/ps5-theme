@@ -2,7 +2,7 @@
 #ifndef PS5_THEME_CONFIG_H
 #define PS5_THEME_CONFIG_H
 
-#define PLUGIN_VERSION "2.01"
+#define PLUGIN_VERSION "2.05"
 #define TITLE_ID       "THEM00001"
 #define WEB_PORT       8095
 
@@ -24,6 +24,15 @@
 #define INSTANCE_LOCK BASE_DIR "/instance.lock"
 #define PID_FILE      BASE_DIR "/pid"         /* "<pid> <start>" of the copy holding the lock */
 #define TILE_DIR      "/user/app/" TITLE_ID
+
+/* Updates from the project's releases on GitHub (software.c), and its Themes App, which they may update too: only
+   where the console's homebrew loaders install it (fsguard.c's one write outside the plugin's folders). */
+#define RELEASES_REPO   "Blaze414/ps5-theme"
+#define APP_TITLE_ID    "PPSA97103"
+#define APP_HOME        "/data/homebrew"
+#define APP_FOLDER      APP_HOME "/" APP_TITLE_ID
+#define SOFTWARE_FILE   BASE_DIR "/software"     /* when it last looked for an update */
+#define APP_JOURNAL     BASE_DIR "/app-update"   /* an update of the app being put in place */
 
 /* Installed games' and apps' metadata, one folder per title: their icons and
    other pictures may be themed (only pictures: the rest is the system's).

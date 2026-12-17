@@ -598,6 +598,7 @@ window.addEventListener("resize", () => { if (state.trim) drawTrim(); });
   if (!(await accessReady())) return;
   await refreshStatus();
   render();
+  if (state.status) fillHomePictures();   /* (the library asks too; each theme once) */
   let tick = 0, polling = false;
   const poll = async t => { if (polling || gated) return; polling = true; try { await pollConsole(t); } catch (e) { /* the next one */ } finally { polling = false; } };
   setInterval(() => poll(++tick), 1000);

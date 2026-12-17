@@ -19,6 +19,7 @@
 #include "log.h"
 #include "platform.h"
 #include "prefs.h"
+#include "software.h"
 #include "running.h"
 #include "status.h"
 #include "theme.h"
@@ -160,6 +161,33 @@ api_set_setting(request_t *req) {
   if(pref_set(name, on[0] == '1')) return respond_error(req->fd, 500, "could not keep the setting");
   log_msg("settings: %s %s", name, on[0] == '1' ? "on" : "off");
   api_settings(req);
+}
+
+/* ---- updates from the project's releases (software.c) ---- */
+
+void
+api_software(request_t *req) {
+  char app[16];
+  get_param(req->query, "app", app, sizeof(app));
+  strbuf_t sb = {0};
+  software_status(&sb, app);
+  respond_json(req->fd, 200, &sb);
+}
+
+void
+api_software_check(request_t *req) {
+  char automatic[4], why[200];
+  get_param(req->query, "auto", automatic, sizeof(automatic));
+  if(software_check(!strcmp(automatic, "1"), why, sizeof(why))) return respond_error(req->fd, 409, why);
+  api_software(req);
+}
+
+void
+api_software_install(request_t *req) {
+  char app[16], why[200];
+  get_param(req->query, "app", app, sizeof(app));
+  if(software_install(app, why, sizeof(why))) return respond_error(req->fd, 409, why);
+  api_software(req);
 }
 
 /* ---- what the plugin keeps on the console's storage ---- */

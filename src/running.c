@@ -39,21 +39,44 @@
    names to find it by. */
 #define START_SLACK_US (120ull * 1000000ull)
 
-int
-running_copy(int self) {
-  int pid = 0;
+/* The copy PID_FILE names, while it still runs (other than `self`): its pid, and its version and start
+   (`version` -1 in files from before 2.03, which don't record it). 0 if it has gone. */
+static int
+recorded_copy(int self, int *version, unsigned long long *started) {
+  int pid = 0, v = -1;
   unsigned long long start = 0;
-#ifdef TEST_HOOKS
-  if(getenv("PS5THEME_TEST_NOT_FOUND")) return -1;
-#endif
   FILE *f = fopen(PID_FILE, "r");
   if(f) {
-    if(fscanf(f, "%d %llu", &pid, &start) != 2) pid = 0;
+    int n = fscanf(f, "%d %llu %d", &pid, &start, &v);
+    if(n < 2) pid = 0;
+    if(n < 3) v = -1;
     fclose(f);
   }
   unsigned long long now = pid > 0 && pid != self && start ? plat_process_start(pid) : 0;
-  if(now && (now > start ? now - start : start - now) <= START_SLACK_US) return pid;
-  return plat_find_named_thread(TITLE_ID, self);
+  if(!now || (now > start ? now - start : start - now) > START_SLACK_US) return 0;
+  if(version) *version = v;
+  if(started) *started = start;
+  return pid;
+}
+
+int
+running_copy(int self) {
+#ifdef TEST_HOOKS
+  if(getenv("PS5THEME_TEST_NOT_FOUND")) return -1;
+#endif
+  int pid = recorded_copy(self, NULL, NULL);
+  return pid ? pid : plat_find_named_thread(TITLE_ID, self);
+}
+
+/* The version of the copy holding the lock as it recorded it, and how many seconds before this copy it
+   started; -1 if it isn't known (it has gone, or it is from before 2.03). */
+int
+locked_copy_version(int *seconds_before) {
+  int v = -1;
+  unsigned long long started = 0, mine = plat_process_start(getpid());
+  if(!recorded_copy(getpid(), &v, &started) || v < 0) return -1;
+  if(seconds_before) *seconds_before = mine > started ? (int)((mine - started) / 1000000ull) : 0;
+  return v;
 }
 
 /* One request to the copy answering on this console's web port. The reply

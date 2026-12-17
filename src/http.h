@@ -53,6 +53,8 @@ void respond_json(int fd, int status, strbuf_t *sb);    /* frees sb */
 void respond_error(int fd, int status, const char *msg);
 void respond_ok(int fd);
 void respond_icon(int fd, const char *ctype, const void *body, size_t len);
+/* ... with `first` (first_len bytes) sent before the body, so a large body needn't be copied to go after it. */
+void respond_icon_after(int fd, const char *ctype, const void *first, size_t first_len, const void *body, size_t len);
 void respond_file(request_t *req, const char *path);
 void respond_page_asset(request_t *req, int which, const char *ctype);   /* 0 the page, 1 its encoder, 2 the logo */
 

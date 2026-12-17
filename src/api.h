@@ -58,11 +58,15 @@ void api_get_asset(request_t *req);
 void api_ui_icon(request_t *req);
 void api_texture(request_t *req);
 void api_texture_picture(request_t *req);
+void api_theme_picture(request_t *req);
+void api_avatar(request_t *req);
 void api_audio(request_t *req);
 /* Which titles show the pictures of which concept folder (from the console's app database). */
 #define MAX_CONCEPTS 256
 typedef struct { char concept[16], title[10]; } concept_t;
 int  title_concepts(concept_t *out);
+/* The console's Appearance (Settings, Appearance): "default" or "ps1" to "ps4"; "" when it can't be read. */
+void console_look(char *out, size_t size);
 
 /* api_diag.c: the log, crash reports and what the plugin sees, for finding out why. */
 void api_log(request_t *req);
@@ -81,6 +85,9 @@ void api_set_access(request_t *req);
 void api_forget_device(request_t *req);
 void api_settings(request_t *req);
 void api_set_setting(request_t *req);
+void api_software(request_t *req);           /* ?app=<the app's version> */
+void api_software_check(request_t *req);     /* ?auto=1: only when it is time to */
+void api_software_install(request_t *req);   /* ?app=<the app's version>, when the app asks */
 void api_storage(request_t *req);
 void api_storage_clean(request_t *req);
 void api_handoff(request_t *req);

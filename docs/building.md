@@ -109,7 +109,10 @@ Docker, today or later, so anyone can check that a release is exactly what
 its source builds. Everything that decides the output is pinned in the
 `Dockerfile`: the Ubuntu image by its digest, the compiler, linker and `make`
 by their exact versions (Ubuntu 24.04's own, which stay in its archive), and
-the PS5 Payload SDK by its checksum, so a changed download stops the build.
+the PS5 Payload SDK and Mbed TLS (since 2.03) by their checksums, so a changed
+download stops the build. The list of certificate authorities the updates
+check GitHub against is in the repository (`assets/cacert.pem`, curl's copy of
+Mozilla's, dated in its header).
 The pins came after 1.80 was released; built with them, 1.80's source gives
 its published files exactly. Nothing in the build reads the time: the
 compressed page is made with `gzip -n`, and the ELF's description holds only
@@ -125,6 +128,27 @@ It checks out the tag in a separate worktree, builds it from nothing, downloads
 the release's three files and compares them. For 1.80 every file is the same
 (the plugin `91b8143a…`, the ELF `e27473f0…`, the stop tool `90a1ee92…`), and
 the CI builds every push twice from nothing and fails if the builds differ.
+
+## The Themes App
+
+The app (`app/`) is built separately, on
+[ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui) at a
+pinned commit, and carries the plugin built above:
+
+```bash
+./build.sh && app/build.sh
+```
+
+Its move sound and music are Pixabay's and not in the repository: get them
+first, as [its README](../app/README.md#sounds-and-music) says.
+`app/build.sh check` runs the app's own checks; `app/build.sh shots` draws its
+screens on the computer.
+
+A release carries five files: the plugin's three, the app's update
+(`PS5ThemesApp-<version>.zip`, which the updater looks for) and the app's
+first install (`Themes-App-<version>-install.zip`, the whole `PPSA97103`
+folder). `tools/verify-release.sh` rebuilds the plugin's three; the app's
+folder rebuilds the same too, but its zip files record the files' times.
 
 ## Project layout
 
@@ -147,6 +171,7 @@ the CI builds every push twice from nothing and fails if the builds differ.
 | `src/store.c` | Themes' folders as the manager changes them, and the copy Discard puts back |
 | `src/upload.c` | Uploads: received, checked, placed into a theme |
 | `src/update.c` | One running copy at a time, finding a newer plugin file and handing over to it |
+| `src/software.c`, `src/https.c`, `src/tls_config.h` | Updates from the newest GitHub release: the release read and checked, downloads over Mbed TLS, the app's files put in place |
 | `src/running.c` | Finding the running copy, and asking it over its own web port (shared with the stop tool) |
 | `src/autostyle.c` | The icon styler: games installed later styled in the theme's icon style |
 | `src/meta.c` | The ELF's own description and logo, in sections the console never loads |
@@ -178,6 +203,7 @@ the CI builds every push twice from nothing and fails if the builds differ.
 | `tools/bundle_page.py` | Joins the manager's style sheets and scripts into one page |
 | `tools/verify-release.sh` | Rebuilds a release from its tag and compares it with the published files (see [Reproducible builds](#reproducible-builds)) |
 | `tools/` | Table generator, icon generator, plugin packer, repository checks (`check_repo.py`) |
+| `app/` | The Themes App (see [its README](../app/README.md)): `src/screen/` its pages, `src/themes/` what talks to the plugin, `tests/` its checks, `host/` its screens on the computer |
 | `.github/workflows/ci.yml` | The tests, the codec checks, the fuzzing, the build, the reproducible build and the repository checks on every push |
 | `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` | The forms for bug reports and hardware test reports, and the checklist for a pull request |
 | `CONTRIBUTING.md`, `docs/architecture.md`, `docs/decisions.md` | For contributors: the rules, the map of the code, and the reasons behind it |

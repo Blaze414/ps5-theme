@@ -18,7 +18,7 @@ the plugin stops, and the plugin puts your theme back each time etaHEN starts.
 
 ![The theme library](docs/screenshots/library.png)
 
-Version 2.01. Developed and tested on a PS5 with firmware 13.42, both with
+Version 2.05. Developed and tested on a PS5 with firmware 13.42, both with
 etaHEN 2.5B (unified build) and on its own from PS5 Payload Manager.
 
 > **About the screenshots.** They were taken from the author's own console.
@@ -28,7 +28,10 @@ etaHEN 2.5B (unified build) and on its own from PS5 Payload Manager.
 > the console's own pictures (its interface icons and artwork) and games' and
 > apps' icons are shown as plain striped stand-ins on purpose: system files
 > stay on the console and are never redistributed. The photos of the
-> console's screen show its interface as it appears.
+> console's screen show its interface as it appears. The Themes App's
+> screens are drawn on a computer by the app's own code (`app/build.sh shots`),
+> with a made-up address and device, plain discs in place of the console's
+> button icons, and Inter in place of the console's font.
 
 ## Contents
 
@@ -36,6 +39,7 @@ etaHEN 2.5B (unified build) and on its own from PS5 Payload Manager.
 - [Requirements](#requirements)
 - [Install](#install)
 - [Running without etaHEN](#running-without-etahen)
+- [Themes App](#themes-app): choosing and applying themes with the controller
 - [Your first theme](#your-first-theme)
 - [Documentation](#documentation): the guides and the technical pages in [`docs/`](docs/)
 - [Firmware support and known limits](#firmware-support-and-known-limits)
@@ -51,6 +55,10 @@ etaHEN 2.5B (unified build) and on its own from PS5 Payload Manager.
   phone or computer on your network at `http://<console-ip>:8095`, once you
   have allowed it with a code the console shows (see
   [Settings › Devices](docs/manager.md#devices)).
+- **Themes App** (new with 2.05). Choose and apply a theme with the
+  controller, see it full screen first, follow what was done and change the
+  manager's settings, with no phone and no browser (see
+  [Themes App](#themes-app)).
 - **Build a theme from parts.** Pick a part from the list, as in the
   console's Settings, and add a file: background, icons, home music, system
   sounds, fonts, animations, video, textures and other images, the home
@@ -172,9 +180,17 @@ then the file in the update folder is removed (since 1.62). An older
 `ps5-theme-stop.elf` there is replaced with the one of the new version too
 (since 1.93), so the two always match.
 
+**Updating from the app** (since 2.03): Settings, Software Update, in the
+Themes App looks at the newest release on GitHub and installs it: the app
+first, then the plugin, which hands over as above. See
+[Updates from GitHub](docs/how-it-works.md#updates-from-github) for what is
+checked.
+
 **If the manager can't be reached:** start ps5-theme again (from the Toolbox
 or PS5 Payload Manager). The new copy takes over from the running one even
-when that one doesn't answer, and keeps your theme. If that doesn't help,
+when that one doesn't answer, and keeps your theme. (Since 2.03 it waits
+until the running copy has had 2 minutes to start, and never replaces a
+newer one.) If that doesn't help,
 start `ps5-theme-stop.elf` from a payload loader or PS5 Payload Manager, then
 start ps5-theme again. It stops the running copy and leaves your theme on the
 screen, apart from the games' and apps' pictures until ps5-theme runs again
@@ -228,6 +244,41 @@ jailbreak or Payload Manager does. Both ways have been run on a PS5 with
 etaHEN. If something works differently on your setup, the log (Settings › Log) says
 what happened.
 
+## Themes App
+
+![The Themes App: your themes in a row, the one in focus behind them, and a code that opens it in the manager on a phone](docs/screenshots/app-themes.jpg)
+
+An app on the home screen for your themes, used with the controller. Three
+pages, on L1 and R1:
+
+- **Themes:** your themes in a row. Cross applies the one in focus;
+  Triangle shows it full screen first, on the home screen and in the Control
+  Center. The code beside it opens that theme in the manager on your phone.
+- **Activity:** what the app did since it opened, and what came of each.
+- **Settings:** the manager's notifications, who can open it, storage, the
+  plugin's log, updates from GitHub, and the app's background music.
+
+It talks only to the plugin, on the console itself, so it works with the
+internet off. When the plugin isn't running, the app starts the copy it
+carries.
+
+**Install** (needs [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus),
+which adds the apps in `/data/homebrew/` to the home screen; tested with
+1.7beta12):
+
+1. Unzip `Themes-App-<version>-install.zip` from the release.
+2. Copy its `PPSA97103` folder to `/data/homebrew/` on the console.
+3. The **Themes App** tile shows on the home screen within about 15 seconds.
+
+**Updating:** in the app, Settings, Software Update. Or copy the new
+`PPSA97103` folder over the old one.
+
+| Activity | Settings |
+|---|---|
+| ![Activity: each thing the app did, newest first, with what came of it](docs/screenshots/app-activity.jpg) | ![Settings, Sound: the app's background music, on](docs/screenshots/app-settings-sound.jpg) |
+
+How it is built and what it may do: [`app/README.md`](app/README.md).
+
 ## Your first theme
 
 1. Open the **Themes** tile, or `http://<console-ip>:8095` on a phone or
@@ -270,6 +321,7 @@ else stays stock.
 | [Security](docs/security.md) | Who can reach the plugin, what protects the system, fuzzing, [reporting a security problem](docs/security.md#reporting-a-security-problem) |
 | [Architecture](docs/architecture.md) | For contributors: the parts, threads and locks, what the plugin keeps on the console, applying a theme step by step, and what happens when something fails |
 | [Design decisions](docs/decisions.md) | The hard choices, each with what forced it, what else was considered and what it costs |
+| [Themes App](app/README.md) | The app on the console: its pages, the rules it keeps, how it is built and checked, its sounds and music |
 | [Contributing](CONTRIBUTING.md) | The rules no change may break, how to make and test a change, and how to report bugs |
 
 Links to this page's old sections (from earlier release notes) land here;
@@ -390,6 +442,18 @@ openness and the time they gave freely, none of this would exist.
 - **[PS5SX2](https://github.com/Swordpdf/PS5SX2)** by Swordpdf and
   **[ATRACTool-Reloaded](https://github.com/XyLe-GBP/ATRACTool-Reloaded)** by
   XyLe-GBP, studied while working out how to get music onto the home screen.
+  PS5SX2's updater is also the model for PS5 Themes' own: the rules for which
+  release and which files are taken, and its own TLS on the console.
+- **[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)**, the TLS library the
+  updates are downloaded with.
+- **[ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui)**
+  by BlackBearReloaded, the kit the Themes App is built on: its drawing,
+  sound, controller and packaging, on ps5-opengl, Mesa and the PS5 Payload
+  SDK.
+- **[Kenney](https://kenney.nl)**, whose Interface Sounds (CC0) are the
+  Themes App's sounds; **Universfield**, whose "UI Interface 03" is its move
+  sound; and **AudioPapkin**, whose "Atmosphere soundscape" is its music
+  (both on [Pixabay](https://pixabay.com)).
 - Everyone in the PS5 homebrew community who tests, reports and explains:
   your write-ups and answers made the hard parts possible.
 
@@ -411,6 +475,17 @@ Copyright (C) 2026 Blaze414
   project.
 - The HE-VAG predictor table is from vgmstream, © 2008-2025 Adam Gashlin et
   al., ISC licence (`licenses/vgmstream.txt`), which allows the same.
+- Updates over HTTPS use Mbed TLS, © The Mbed TLS Contributors, under the
+  Apache License 2.0 (`licenses/mbedtls.txt`), and the list of certificate
+  authorities Mozilla publishes, as curl extracts it (`assets/cacert.pem`,
+  Mozilla Public License 2.0, its notice kept in the file).
+- The Themes App (`app/`) is under the same licence. It is built on
+  ps5-homebrew-ui, © 2026 BlackBearReloaded, GPL-3.0-or-later. Its package
+  carries the Inter typeface (SIL Open Font License 1.1, its licence beside
+  it), Kenney's sounds (CC0, `app/assets/sfx/kenney/License.txt`), and two
+  sounds under the [Pixabay Content License](https://pixabay.com/service/license-summary/),
+  which allows them inside the app but not on their own, so they are not in
+  this repository (see [Sounds and music](app/README.md#sounds-and-music)).
 - No system files are included. The plugin works with the files on your own
   console, and the stock copies it keeps never leave it.
 - "PlayStation", "PS5" and "ATRAC" are trademarks of Sony Interactive

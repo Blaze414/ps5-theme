@@ -61,6 +61,14 @@ function hsLeftShade() {
   g.fillStyle = v; g.fillRect(0, 0, c.width, c.height);
   return (hsShade = c);
 }
+/* The profile picture in its circle; a grey disc when there is none (a plugin before 2.03). */
+function hsFace(ctx, img, cx, cy, size) {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, size / 2, 0, 2 * Math.PI);
+  if (img) { ctx.clip(); hsCover(ctx, img, cx - size / 2, cy - size / 2, size, size); }
+  else { ctx.fillStyle = "#5b606b"; ctx.fill(); }
+  ctx.restore();
+}
 const hsFont = (family, size) => `${size}px ${family ? `"${family}", ` : ""}"SST", system-ui, sans-serif`;
 /* The clock at the top right, its digits all one width as the console's are. */
 function hsClockDraw(ctx, text, family) {
@@ -77,7 +85,8 @@ function hsClockDraw(ctx, text, family) {
 }
 /* Draws the home screen on `ctx`, already scaled so that 1920 x 1080 fills it. m: { bg, art (pictures, or null),
    tab ("games" or "media"), tabs ([games, media] names), tiles ([{ img, name }]), focus, clock, search, settings,
-   hub ({ name, button } or null), font (a loaded family, or ""), dim (how much darker the background is: 0 to 1) } */
+   hub ({ name, button } or null), font (a loaded family, or ""), dim (how much darker the background is: 0 to 1),
+   avatar (the profile picture, or null) } */
 function homeScreenDraw(ctx, m) {
   const r = HS.row, t = HS.top;
   const font = size => hsFont(m.font, size);
@@ -116,8 +125,7 @@ function homeScreenDraw(ctx, m) {
   });
   ctx.globalAlpha = 1;
   for (const [img, cx] of [[m.search, t.search], [m.settings, t.settings]]) if (img) ctx.drawImage(img, cx - t.icon / 2, t.y - t.icon / 2, t.icon, t.icon);
-  ctx.fillStyle = "#5b606b";   /* (your profile picture on the console: not one the plugin reads) */
-  ctx.beginPath(); ctx.arc(t.avatar, t.y, t.face / 2, 0, 2 * Math.PI); ctx.fill();
+  hsFace(ctx, m.avatar, t.avatar, t.y, t.face);
   hsClockDraw(ctx, m.clock, m.font);
   m.tiles.forEach((tile, i) => {
     const big = i === m.focus, size = big ? r.big : r.small, X = hsTileX(i, m.focus);
@@ -252,10 +260,9 @@ function ccScreenDraw(ctx, m) {
   const r = CC.row, n = m.icons.length;
   m.icons.forEach((icon, i) => {
     const x = ccIconX(i, n);
-    if (!icon) {   /* (your profile picture on the console: not one the plugin reads) */
+    if (!icon) {   /* the profile picture */
       ctx.globalAlpha = 1;
-      ctx.fillStyle = "#5b606b";
-      ctx.beginPath(); ctx.arc(x, r.y, r.face / 2, 0, 2 * Math.PI); ctx.fill();
+      hsFace(ctx, m.home.avatar, x, r.y, r.face);
       return;
     }
     ctx.globalAlpha = r.alpha;

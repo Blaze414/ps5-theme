@@ -41,34 +41,47 @@ function homeBgPath(ix, T, files) {
   return (/^NPXS/.test(T) ? ix.bgs.get(T) : homeTitlePicture(ix, T, "pic0", files)) || ix.def;
 }
 const homePics = new LimitedCache(80);   /* url -> a promise of something to draw (a picture or a canvas), or null */
-function homePic(url, dds = false) {
+/* A texture is kept no wider than `width` (a 4K one is 33 MB as a canvas, more than a phone's page may hold). */
+function homePic(url, dds = false, width = 0) {
   if (!url) return Promise.resolve(null);
-  return homePics.once(url, async () => {
+  return homePics.once(dds && width ? `${width}|${url}` : url, async () => {
     try {
       if (!dds) return await loadImage(url);
       const res = await fetch(url);
       if (!res.ok) return null;
       let b = new Uint8Array(await res.arrayBuffer());
       if (b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd) b = unzstdStored(b);
-      return await ddsCanvas(b, true);
+      const c = await ddsCanvas(b, true);
+      if (!width || c.width <= width) return c;
+      const small = document.createElement("canvas"), g = small.getContext("2d");
+      small.width = width; small.height = Math.round(c.height * width / c.width);
+      g.imageSmoothingQuality = "high";
+      g.drawImage(c, 0, 0, small.width, small.height);
+      return small;
     } catch (e) { return null; }
   });
 }
-/* A file as the theme has it, or the console's own. */
-async function homeFile(id, files, path) {
+/* A file as the theme has it, or the console's own: a texture at least `width` wide (drawn at that width: the
+   pictures kept with the theme are 1920 x 1080), else at a quarter of its size. */
+async function homeFile(id, files, path, width = 0) {
   if (!path) return null;
   const dds = /\.dds(\.zst)?$/i.test(path);
-  if (files.has(path)) return homePic(`/api/theme/file?${q({ id, path })}&v=${stamp}`, dds);
-  if (dds) return homePic(await consoleTexture(path));
+  if (files.has(path)) {
+    /* a texture through the plugin's decoder, which reads every frame the console's do (the page's reads only stored
+       ones); the page's own if it can't */
+    const own = dds ? await homePic(await consoleTexture(path, width, { id, v: stamp })) : null;
+    return own || homePic(`/api/theme/file?${q({ id, path })}&v=${stamp}`, dds, width);
+  }
+  if (dds) return homePic(await consoleTexture(path, width));
   return homePic(`/api/asset?${q({ path })}`);
 }
-/* A background: the theme's own one through the picture made from it (quick to read), else the file itself. */
+/* A background, at the screen's width: the theme's own through the picture made from it when it was added (quick to
+   read), unless that is smaller (made before 2.02) and the file is a picture this page can read; else the file. */
 async function homeBg(id, files, path) {
-  if (path && files.has(path) && backgroundFile([...files]) === path) {
-    const made = await homePic(`/api/theme/preview?${q({ id, kind: "background" })}&v=${stamp}`);
-    if (made) return made;
-  }
-  return homeFile(id, files, path);
+  const own = path && files.has(path) && backgroundFile([...files]) === path;
+  const made = own ? await homePic(`/api/theme/preview?${q({ id, kind: "background" })}&v=${stamp}`) : null;
+  if (made && (made.naturalWidth >= PREVIEW_W || /\.(mp4|webm|m4v)$/i.test(path))) return made;
+  return (await homeFile(id, files, path, 1920)) || made;
 }
 /* The theme's font as the home screen uses it, loaded once per change of it; else the console's. */
 const homeFonts = new Map();   /* theme -> { key, face, family } */
@@ -87,11 +100,19 @@ async function homeFont(id, files) {
     return family;
   } catch (e) { return (await consoleFont()) || ""; }
 }
-/* The Appearance theme a theme's pictures are for: the first whose home screen artwork it changes. */
-const homeLookOf = files => ["ps", "ps2", "ps3", "ps4"].find(l => files.has(apPath(l, "homeui"))) || "default";
-const hsClock = (d = new Date()) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
-/* Where the card's picture looks: the tile whose background the theme changes, or a title showing the default
-   background when that is the one it changes, else the game played last. */
+/* The Appearance theme a theme's pictures are for: the standard one when it changes a background (a theme with
+   both was seen on the console in the standard one), else the first whose home screen artwork it changes. */
+const homeLookOf = files => backgroundFile([...files]) ? "default"
+  : ["ps", "ps2", "ps3", "ps4"].find(l => files.has(apPath(l, "homeui"))) || "default";
+/* The console's time (its time zone, from 2.03's status), as its home screen and the Themes app show it; else this
+   device's. hsTime(ms) is a Date whose UTC fields are that time. */
+const hsTime = (ms = Date.now()) => {
+  const tz = state.status && Number.isInteger(state.status.tz) ? state.status.tz : -new Date(ms).getTimezoneOffset() * 60;
+  return new Date(ms + tz * 1000);
+};
+const hsClock = (d = hsTime()) => `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+/* Where the card's picture looks: the tile whose background the theme changes, or a tile showing the default
+   background when that is the one it changes (one of the console's own, if any), else the game played last. */
 function homeCardView(rows, files, ix) {
   const bg = backgroundFile([...files]), tile = bg && /bg_(NPXS\d+)\./.exec(bg);
   for (const tab of ["games", "media"]) {
@@ -99,10 +120,14 @@ function homeCardView(rows, files, ix) {
     if (i >= 0) return { tab, focus: i };
   }
   if (bg && bg === ix.def) {
-    for (const tab of ["games", "media"]) {
-      const i = rows[tab].findIndex(T => homeBgPath(ix, T, files) === ix.def);
-      if (i >= 0) return { tab, focus: i };
-    }
+    /* one of the console's own tiles showing one of the theme's pictures first: a game's name and Play button
+       would sit over the background */
+    const own = T => /^NPXS/.test(T) && files.has(homeBgPath(ix, T, files)), plain = T => homeBgPath(ix, T, files) === ix.def;
+    for (const ok of [own, plain])
+      for (const tab of ["games", "media"]) {
+        const i = rows[tab].findIndex(ok);
+        if (i >= 0) return { tab, focus: i };
+      }
   }
   return { tab: "games", focus: rows.games.length > 2 ? 1 : 0 };
 }
@@ -113,13 +138,14 @@ async function homeScene(id, files, { tab, focus, look }) {
   focus = Math.max(0, Math.min(focus, list.length - 1));
   const T = list[focus];
   const name = x => rows.names.get(x) || (state.tileNames && state.tileNames.get(x)) || (state.titleNames && state.titleNames.get(x)) || x;
-  const [tiles, bg, art, search, settings, font] = await Promise.all([
-    Promise.all(list.map(async x => ({ id: x, name: name(x), img: await homeFile(id, files, homeIconPath(ix, x, files)) }))),
+  const [tiles, bg, art, search, settings, font, avatar] = await Promise.all([
+    Promise.all(list.map(async x => ({ id: x, name: name(x), img: await homeFile(id, files, homeIconPath(ix, x, files), HS.row.big) }))),
     homeBg(id, files, homeBgPath(ix, T, files)),
-    look && look !== "default" ? homeFile(id, files, apPath(look, "homeui")) : null,
+    look && look !== "default" ? homeFile(id, files, apPath(look, "homeui"), 1920) : null,
     homePic(uiIconUrl("iconid_search")), homePic(uiIconUrl("iconid_settings")),
     homeFont(id, files),
+    homePic("/api/avatar"),
   ]);
-  return { bg, art, tab, tabs: ["Games", "Media"], tiles, focus, clock: hsClock(), search, settings, font,
+  return { bg, art, avatar, tab, tabs: ["Games", "Media"], tiles, focus, clock: hsClock(), search, settings, font,
     hub: T && !/^NPXS/.test(T) ? { name: name(T), button: rows.apps.has(T) ? "Start" : "Play" } : null };
 }

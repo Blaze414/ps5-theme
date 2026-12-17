@@ -3,15 +3,19 @@
 /* ---- The console's own pictures, for the previews ----
 
    Where a theme leaves something as it is, the previews draw the console's own: its default home background and the
-   Appearance themes' artwork (textures the browser can't read, decoded by the plugin to a quarter-size picture,
-   /api/asset/picture), the system tiles' icons, its interface icons (/api/ui-icon) and its SST font. All read from
+   Appearance themes' artwork (textures the browser can't read, decoded by the plugin to a picture at least `width`
+   wide, else a quarter of its size: /api/asset/picture), the system tiles' icons, its interface icons (/api/ui-icon) and its SST font. All read from
    the console as the page runs; nothing of Sony's is in this page. */
-const consolePics = new Map();   /* asset path -> a promise of an object URL, or null if it can't be drawn */
-function consoleTexture(path) {
+const consolePics = new Map();   /* "width|path" -> a promise of an object URL, or null if it can't be drawn */
+/* `theme` ({ id, v }): that theme's own texture, decoded the same way (/api/theme/picture, since 2.03), as the Themes
+   app reads it too. */
+function consoleTexture(path, width = 0, theme = null) {
   if (!path) return Promise.resolve(null);
-  if (!consolePics.has(path)) consolePics.set(path, (async () => {
+  const key = `${width}|${path}${theme ? `|${theme.id}|${theme.v}` : ""}`;
+  if (!consolePics.has(key)) consolePics.set(key, (async () => {
     try {
-      const res = await fetch(`/api/asset/picture?${q({ path })}`);
+      const res = await fetch(theme ? `/api/theme/picture?${q(width ? { id: theme.id, path, width } : { id: theme.id, path })}&v=${theme.v}`
+        : `/api/asset/picture?${q(width ? { path, width } : { path })}`);
       if (!res.ok) return null;
       const b = new Uint8Array(await res.arrayBuffer()), dv = new DataView(b.buffer);
       const w = dv.getUint32(0, true), h = dv.getUint32(4, true);
@@ -22,7 +26,7 @@ function consoleTexture(path) {
       return await new Promise(r => c.toBlob(x => r(x ? URL.createObjectURL(x) : null), "image/png"));
     } catch (e) { return null; }
   })());
-  return consolePics.get(path);
+  return consolePics.get(key);
 }
 const uiIconUrl = id => `/api/ui-icon?${q({ id })}`;
 /* The console's interface font, loaded once under its own name. */

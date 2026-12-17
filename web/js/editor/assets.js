@@ -181,7 +181,7 @@ function groupAssets(list) {
 const isImage = a => a.kind === "image" || a.kind === "svg";
 
 /* The console's text fonts by what they draw, not by file name. */
-/* The 30th anniversary Appearance themes' artwork (Settings > Appearance and Sound): the Control Center's panels and
+/* The 30th anniversary Appearance themes' artwork (Settings > System > Appearance > Appearance and Sound): the Control Center's panels and
    the home screen's artwork, one set per theme. They show only while that theme is selected on the console. */
 const APPEARANCE_RE = /^\/system\/vsh_asset\/(control_center|homeui)_(ps\d?)(?:_(top|bottom))?\.dds$/;
 const APPEARANCE_THEMES = { ps: "PlayStation", ps2: "PlayStation 2", ps3: "PlayStation 3", ps4: "PlayStation 4" };

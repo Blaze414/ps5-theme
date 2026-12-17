@@ -124,12 +124,12 @@ int stop_requested(void) { return atomic_load(&stop_flag); }
 void stop_declined(void) { atomic_store(&stop_flag, 0); }
 
 
-/* For another program to find this copy (running_copy): its pid and start
-   time, written once it holds the lock. */
+/* For another program to find this copy (running_copy): its pid, start
+   time and version (since 2.03), written once it holds the lock. */
 void
 record_running(void) {
   char line[64];
-  int n = snprintf(line, sizeof(line), "%d %llu\n", (int)getpid(), plat_process_start(getpid()));
+  int n = snprintf(line, sizeof(line), "%d %llu %d\n", (int)getpid(), plat_process_start(getpid()), my_version());
   if(fs_write_file(PID_FILE, line, (size_t)n)) log_err("could not write %s", PID_FILE);
 }
 
@@ -269,6 +269,12 @@ elf_whole(const uint8_t *b, size_t n) {
   memcpy(&size, b + shoff + (uint64_t)shstrndx * shentsize + 0x20, 8);
   if(!size || off > n || size > n - off) return 0;
   return find_bytes(b + off, (size_t)size, ".text", 6) != NULL;   /* (with its terminating zero) */
+}
+
+
+int
+update_elf_version(const uint8_t *buf, size_t n) {
+  return elf_whole(buf, n) ? marker_version(buf, n) : -1;
 }
 
 

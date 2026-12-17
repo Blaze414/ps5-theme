@@ -13,7 +13,7 @@
               picture), which inflates and unfilters it
      font     font_check_mem on the bytes, and the policy's font check against a
               stock font (a replacement font for the console's text)
-     preview  texture_preview_mem: a texture decoded to a quarter-size picture
+     preview  texture_preview_mem: a texture decoded to a quarter- or full-size picture
               (BC7 in all its modes, BC1, RGBA), for the manager's previews
      rco-icon rco_icon: an interface file's icon index, and one icon from it
      png-pixels png_decode_rgba (a title's icon, which homebrew can supply),
@@ -118,7 +118,7 @@ LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
   } else if(!strcmp(target, "preview")) {
     uint8_t *rgba = NULL;
     uint32_t w, h;
-    if(!texture_preview_mem(d, n, &rgba, &w, &h)) free(rgba);
+    if(!texture_preview_mem(d, n, n & 1 ? 4096 : 0, &rgba, &w, &h)) free(rgba);
   } else if(!strcmp(target, "png-pixels")) {
     uint32_t w, h, w2, h2;
     size_t len;
@@ -136,7 +136,7 @@ LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
       uint8_t *rgba = calloc((size_t)t.width * t.height, 4), *out = NULL, *pic = NULL;
       size_t len;
       uint32_t w, h;
-      if(rgba && (out = texture_encode_like(d, n, rgba, &len)) && texture_preview_mem(out, len, &pic, &w, &h)) abort();
+      if(rgba && (out = texture_encode_like(d, n, rgba, &len)) && texture_preview_mem(out, len, 0, &pic, &w, &h)) abort();
       free(pic);
       free(out);
       free(rgba);

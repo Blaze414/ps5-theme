@@ -26,19 +26,18 @@ async function readZip(file) {
     if (flags & 1) throw new Error("Encrypted zip files are not supported");
     const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
     const data = buf.subarray(start, start + size);
-    entries.push({
-      path: name,
-      blob: async () => {
-        let blob;
-        if (method === 0) blob = new Blob([data]);
-        else if (method === 8) {
-          if (typeof DecompressionStream === "undefined") throw new Error("This browser cannot unzip; use a current Chrome, Edge, Firefox or Safari");
-          blob = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob();
-        } else throw new Error(`${name}: unsupported compression`);
-        if (crc32(new Uint8Array(await blob.arrayBuffer())) !== crc) throw new Error(`${name} is damaged (checksum mismatch)`);
-        return blob;
-      },
-    });
+    /* the file's bytes, checked against the zip's CRC (a stored file's are a view of the zip, not a copy) */
+    const bytes = async () => {
+      let out;
+      if (method === 0) out = data;
+      else if (method === 8) {
+        if (typeof DecompressionStream === "undefined") throw new Error("This browser cannot unzip; use a current Chrome, Edge, Firefox or Safari");
+        out = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+      } else throw new Error(`${name}: unsupported compression`);
+      if (crc32(out) !== crc) throw new Error(`${name} is damaged (checksum mismatch)`);
+      return out;
+    };
+    entries.push({ path: name, bytes, blob: async () => new Blob([await bytes()]) });
   }
   return entries;
 }
@@ -105,10 +104,11 @@ async function exportTheme(id) {
     /* the editor's choices (placement, fit, song names …), when the theme has any */
     const choices = cleanChoices(await fetch(`/api/theme/choices?${q({ id })}`).then(r => r.ok ? r.json() : {}).catch(() => ({})));
     if (Object.keys(choices).length) out.push({ path: "choices.json", data: new TextEncoder().encode(JSON.stringify({ v: 1, ...choices })) });
+    p.set(`Exporting ${t.name}: checksums…`, 1);
+    out.push({ path: CHECKSUMS, data: exportChecksums(out) });
     const zip = makeZip(out);
     const back = await readZip(new File([zip], "check.zip"));   /* verify before handing it over */
-    if (back.length !== out.length) throw new Error("export did not verify");
-    for (const e of back) await e.blob();
+    if (back.length !== out.length || await checkExport(back) !== "checked") throw new Error("export did not verify");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(zip);
     a.download = `${id}.zip`;
@@ -147,6 +147,8 @@ async function importEntries(entries, fallbackName) {
   const ini = entries.filter(e => /(^|\/)theme\.ini$/.test(e.path)).sort((a, b) => a.path.length - b.path.length)[0];
   const meta = ini ? parseIni(await (await ini.blob()).text()) : {};
   const prefix = ini ? ini.path.slice(0, -"theme.ini".length) : "";
+  /* Before anything is made: every file as exported, or nothing. */
+  const checked = await checkExport(entries, prefix);
   const music = entries.find(e => e.path === prefix + "music.wav");
   /* A playlist: its other songs (music2.wav …) and their order; only songs that are in the zip, and none without music.wav. */
   const songs = [];
@@ -248,9 +250,10 @@ async function importEntries(entries, fallbackName) {
   await api("POST", "/api/theme/save", { id }).catch(() => {});   /* an imported theme starts saved */
   await refreshStatus();
   const got = describeFiles(added) || "no theme files";
+  const unchecked = checked === "none" ? " It was exported before 2.03 or by another tool, so it couldn't be checked for changes." : "";
   p.done(skipped
-    ? `Imported ${name}: ${got}, verified. ${skipped} skipped (not on this firmware or not valid here): ${why.slice(0, 2).join("; ")}`
-    : `Imported ${name}: ${got}, all verified.`, skipped ? "" : "ok");
+    ? `Imported ${name}: ${got}, verified. ${skipped} skipped (not on this firmware or not valid here): ${why.slice(0, 2).join("; ")}.${unchecked}`
+    : `Imported ${name}: ${got}, all verified.${unchecked}`, skipped || unchecked ? "" : "ok");
   if (state.route === "library") render();
 }
 
@@ -262,7 +265,10 @@ function readDirEntry(entry) {
   });
 }
 async function walk(entry, out) {
-  if (entry.isFile) out.push({ path: entry.fullPath.replace(/^\//, ""), blob: () => new Promise((res, rej) => entry.file(res, rej)) });
+  if (entry.isFile) {
+    const blob = () => new Promise((res, rej) => entry.file(res, rej));
+    out.push({ path: entry.fullPath.replace(/^\//, ""), blob, bytes: async () => new Uint8Array(await (await blob()).arrayBuffer()) });
+  }
   else if (entry.isDirectory) for (const child of await readDirEntry(entry)) await walk(child, out);
 }
 async function importDrop(dt) {

@@ -22,7 +22,7 @@ const ASPECTS = [
     sub: "Video clips other than the background, as MP4 or WebM like the console's.",
     filter: a => a.kind === "video" && !BG_RE.test(a.path), accept: "video/*,.mp4,.webm,.m4v" },
   { id: "appearance", title: "Appearance themes", mode: "rows",
-    sub: "The artwork and colours of the PlayStation, PlayStation 2, 3 and 4 looks in Settings > Appearance and Sound.",
+    sub: "The artwork and colours of the PlayStation, PlayStation 2, 3 and 4 looks in Settings > System > Appearance > Appearance and Sound.",
     filter: a => APPEARANCE_RE.test(a.path), accept: "image/*" },
   { id: "textures", title: "Textures", mode: "rows",
     sub: "The interface's other pictures. Any image is fitted to each one's size.",

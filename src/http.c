@@ -205,6 +205,11 @@ respond_error(int fd, int status, const char *msg) {
    own. */
 void
 respond_icon(int fd, const char *ctype, const void *body, size_t len) {
+  respond_icon_after(fd, ctype, NULL, 0, body, len);
+}
+
+void
+respond_icon_after(int fd, const char *ctype, const void *first, size_t first_len, const void *body, size_t len) {
   char head[384];
   int n = snprintf(head, sizeof(head),
                    "HTTP/1.1 200 OK\r\n"
@@ -214,8 +219,8 @@ respond_icon(int fd, const char *ctype, const void *body, size_t len) {
                    "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n"
                    "X-Content-Type-Options: nosniff\r\n"
                    "Connection: close\r\n\r\n",
-                   ctype, len);
-  if(send_all(fd, head, n)) return;
+                   ctype, first_len + len);
+  if(send_all(fd, head, n) || (first_len && send_all(fd, first, first_len))) return;
   send_all(fd, body, len);
 }
 

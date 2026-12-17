@@ -2,6 +2,7 @@
    textures and sounds. Read-only. */
 
 #include <dirent.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
@@ -15,9 +16,11 @@
 
 #include "api.h"
 #include "config.h"
+#include "fsguard.h"
 #include "http.h"
 #include "media.h"
 #include "policy.h"
+#include "store.h"
 #include "theme.h"
 
 static int
@@ -47,6 +50,16 @@ kind_in_list(const char *list, const char *kind) {
    title ID, as "...titleId=PPSA01968/user/catalog_downloader/conceptmeta/
    234585/icon0.png?ts=...". Read-only; the pairs found, in `out`. */
 #define APP_DB        "/system_data/priv/mms/app.db"
+#define PROFILE_DIR   "/system_data/priv/cache/profile"   /* each user's pictures, in 0x<user ID> */
+
+/* A picture as /api/asset/picture sends it: its width and height (little-endian), then its RGBA pixels. */
+static void
+send_picture(int fd, uint8_t *rgba, uint32_t w, uint32_t h) {
+  uint8_t size[8];
+  for(int i = 0; i < 4; i++) { size[i] = (uint8_t)(w >> (8 * i)); size[4 + i] = (uint8_t)(h >> (8 * i)); }
+  respond_icon_after(fd, "application/octet-stream", size, sizeof(size), rgba, (size_t)w * h * 4);
+  free(rgba);
+}
 #define CONCEPT_RUN   4096
 #define CONCEPT_KEEP  512     /* of a longer run, read on with this much kept */
 #define CONCEPT_BACK  256     /* how far before the folder's path its title ID may be */
@@ -113,6 +126,69 @@ title_concepts(concept_t *out) {
   free(run);
   qsort(out, count, sizeof(*out), cmp_concept);
   return count;
+}
+
+/* The Appearance look, from the system's registry (read only). In sysreg.002 each nonzero byte is XORed with a
+   16-byte pattern that starts at a new place each time the file is saved; zero bytes stay zero. Its entries are
+   16-byte slots: the key (4 bytes), 0x40, 0, two check bytes, then the value. Appearance is key 0x0780DD01, value
+   0 (Default) to 4 (PlayStation 4), read on 13.42 by switching the look and decoding the file each time. */
+#define SYSREG_FILE  "/system_data/settings/sysreg.002"
+#define SYSREG_MAX   (4u << 20)
+static const uint8_t sysreg_xor[16] = { 0x74, 0x33, 0x4e, 0x6f, 0x76, 0x34, 0x20, 0x04,
+                                        0x11, 0x24, 0x19, 0x99, 0x08, 0x16, 0x4e, 0x61 };
+static const uint8_t look_entry[6] = { 0x01, 0xdd, 0x80, 0x07, 0x40, 0x00 };
+static const char *const look_names[] = { "default", "ps1", "ps2", "ps3", "ps4" };
+
+/* The look in a copy of sysreg.002, or -1: the value of the only entry found (every slot, every start). */
+static int
+sysreg_look(const uint8_t *buf, size_t len) {
+  int look = -1;
+  for(size_t o = 16; o + 16 <= len; o += 16) {
+    for(int r = 0; r < 16; r++) {
+      int k = 0;
+      for(; k < 6; k++) {
+        uint8_t b = buf[o + k];
+        if((b ? b ^ sysreg_xor[(k + r) & 15] : 0) != look_entry[k]) break;
+      }
+      if(k < 6) continue;
+      uint32_t v = 0;
+      for(int i = 3; i >= 0; i--) {
+        uint8_t b = buf[o + 8 + i];
+        v = v << 8 | (b ? b ^ sysreg_xor[(8 + i + r) & 15] : 0);
+      }
+      if(v >= sizeof(look_names) / sizeof(*look_names) || (look >= 0 && look != (int)v)) return -1;
+      look = (int)v;
+    }
+  }
+  return look;
+}
+
+void
+console_look(char *out, size_t size) {
+  /* read again only when the file changes: the Themes app asks for the status every second */
+  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  static struct stat seen;
+  static int look = -1;
+  struct stat st;
+  pthread_mutex_lock(&lock);
+  if(stat(SYSREG_FILE, &st)) {
+    look = -1;
+    memset(&seen, 0, sizeof(seen));
+  } else if(st.st_mtim.tv_sec != seen.st_mtim.tv_sec || st.st_mtim.tv_nsec != seen.st_mtim.tv_nsec ||
+            st.st_size != seen.st_size || st.st_ino != seen.st_ino) {
+    look = -1;
+    int fd = st.st_size > 0 && (uint64_t)st.st_size <= SYSREG_MAX ? open(SYSREG_FILE, O_RDONLY) : -1;
+    uint8_t *buf = fd >= 0 ? malloc((size_t)st.st_size) : NULL;
+    size_t got = 0;
+    ssize_t r;
+    while(buf && got < (size_t)st.st_size && (r = read(fd, buf + got, (size_t)st.st_size - got)) > 0) got += (size_t)r;
+    if(buf && got == (size_t)st.st_size) look = sysreg_look(buf, got);
+    if(fd >= 0) close(fd);
+    free(buf);
+    seen = st;
+  }
+  snprintf(out, size, "%s", look >= 0 ? look_names[look] : "");
+  pthread_mutex_unlock(&lock);
 }
 
 #define MAX_RESULTS      300
@@ -270,26 +346,69 @@ api_ui_icon(request_t *req) {
   free(d);
 }
 
-/* A quarter-size picture of one of the console's own textures (texture_preview), from its own copy: the manager's
-   previews draw the console's artwork where a theme leaves it. Sent as its width and height (32-bit, little-endian)
-   followed by RGBA pixels. */
+/* A picture of one of the console's own textures (texture_preview), from its own copy: the manager's previews draw
+   the console's artwork where a theme leaves it. At a quarter of its size, or as wide as `width` asks (the home screen
+   pictures, drawn at 1920 x 1080). Sent as its width and height (32-bit, little-endian) followed by RGBA pixels. */
 void
 api_texture_picture(request_t *req) {
   char asset[512], stock[PATH_MAX];
   uint8_t *rgba;
   uint32_t w, h;
+  int want = 0, present;
   get_param(req->query, "path", asset, sizeof(asset));
   if(!asset_path_valid(asset) || asset_kind(asset) != KIND_TEXTURE) return respond_error(req->fd, 403, "not a system texture");
   stock_path(asset, stock, sizeof(stock));
-  if(texture_preview(stock, &rgba, &w, &h)) return respond_error(req->fd, 422, "this texture can't be drawn");
-  size_t n = (size_t)w * h * 4 + 8;
-  uint8_t *out = malloc(n);
-  if(!out) { free(rgba); return respond_error(req->fd, 500, "out of memory"); }
-  for(int i = 0; i < 4; i++) { out[i] = (uint8_t)(w >> (8 * i)); out[4 + i] = (uint8_t)(h >> (8 * i)); }
-  memcpy(out + 8, rgba, n - 8);
-  free(rgba);
-  respond_icon(req->fd, "application/octet-stream", out, n);
-  free(out);
+  if(int_param(req->query, "width", 0, 8192, &want, &present)) return respond_error(req->fd, 400, "width: 0 to 8192");
+  if(texture_preview(stock, (uint32_t)want, &rgba, &w, &h)) return respond_error(req->fd, 422, "this texture can't be drawn");
+  send_picture(req->fd, rgba, w, h);
+}
+
+/* The same for one of a theme's own textures. */
+void
+api_theme_picture(request_t *req) {
+  char id[128], asset[512], dst[PATH_MAX];
+  uint8_t *rgba;
+  uint32_t w, h;
+  int want = 0, present;
+  get_param(req->query, "id", id, sizeof(id));
+  get_param(req->query, "path", asset, sizeof(asset));
+  if(!theme_exists(id)) return respond_error(req->fd, 404, "no such theme");
+  if(asset[0] != '/' || !target_allowed(asset) || asset_kind(asset) != KIND_TEXTURE ||
+     theme_file_path(id, asset, dst, sizeof(dst)) || !fs_read_within(dst, THEMES_DIR)) {
+    return respond_error(req->fd, 404, "no such texture in the theme");
+  }
+  if(int_param(req->query, "width", 0, 8192, &want, &present)) return respond_error(req->fd, 400, "width: 0 to 8192");
+  if(texture_preview(dst, (uint32_t)want, &rgba, &w, &h)) return respond_error(req->fd, 422, "this texture can't be drawn");
+  send_picture(req->fd, rgba, w, h);
+}
+
+/* The profile picture the console shows: `user` (8 hex digits, as the Themes app knows it), else the one the console
+   changed last, the user signed in on a console with one. Read-only. */
+void
+api_avatar(request_t *req) {
+  char user[16] = "", path[PATH_MAX] = "";
+  get_param(req->query, "user", user, sizeof(user));
+  if(user[0]) {
+    size_t n = strlen(user);
+    if(n != 8 || strspn(user, "0123456789abcdefABCDEF") != n) return respond_error(req->fd, 400, "user: 8 hex digits");
+    snprintf(path, sizeof(path), PROFILE_DIR "/0x%s/avatar.png", user);
+    for(char *p = path + sizeof(PROFILE_DIR) + 2; *p && *p != '/'; p++) if(*p >= 'a' && *p <= 'f') *p -= 32;
+  } else {
+    DIR *d = opendir(PROFILE_DIR);
+    time_t best = 0;
+    struct dirent *e;
+    while(d && (e = readdir(d))) {
+      char p[PATH_MAX];
+      struct stat st;
+      if(strncmp(e->d_name, "0x", 2) || strlen(e->d_name) != 10) continue;
+      snprintf(p, sizeof(p), PROFILE_DIR "/%s/avatar.png", e->d_name);
+      if(!stat(p, &st) && S_ISREG(st.st_mode) && st.st_mtime >= best) { best = st.st_mtime; snprintf(path, sizeof(path), "%s", p); }
+    }
+    if(d) closedir(d);
+  }
+  struct stat st;
+  if(!path[0] || stat(path, &st) || !S_ISREG(st.st_mode)) return respond_error(req->fd, 404, "no profile picture");
+  respond_file(req, path);
 }
 
 /* Format of a system sound, so the builder can prepare a matching source. */

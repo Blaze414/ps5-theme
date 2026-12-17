@@ -316,6 +316,109 @@ fs_replace_payload(const char *path, const void *data, size_t len, int (*check)(
 }
 
 
+/* The Themes App's own files, for its updates (software.c): the one place written outside BASE_DIR and TILE_DIR.
+   Only APP_FOLDER, where the homebrew loaders install it, and in it only eboot.bin and files under assets/: never
+   its sce_sys (the system reads the app's name, icon and version there) or sce_module. Reached as every other
+   write is, from APP_HOME down, never through a link. */
+static int
+app_rel_ok(const char *rel) {
+  size_t n = rel ? strlen(rel) : 0;
+  if(!n || n > 200 || strspn(rel, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-/") != n) return 0;
+  if(strcmp(rel, "eboot.bin") && (strncmp(rel, "assets/", 7) || !rel[7])) return 0;
+  for(const char *p = rel; p; p = strchr(p, '/') ? strchr(p, '/') + 1 : NULL) {
+    if(*p == '.' || *p == '/' || !*p) return 0;   /* no "..", no hidden names, no empty parts */
+  }
+  return 1;
+}
+
+/* The folder holding `rel` (made if `make`), *leaf its name, and new_leaf the name of its new copy. */
+static int
+app_parent(const char *rel, int make, const char *op, const char **leaf, char new_leaf[NAME_MAX + 1]) {
+  char path[PATH_MAX];
+  if(!app_rel_ok(rel) || snprintf(path, sizeof(path), "%s/%s", APP_FOLDER, rel) >= (int)sizeof(path)) {
+    return refuse(op, rel, "not one of the app's files");
+  }
+  struct stat st;
+  if(lstat(APP_FOLDER, &st) || !S_ISDIR(st.st_mode)) return refuse(op, APP_FOLDER, "the app isn't installed there");
+  static char kept[PATH_MAX];   /* (*leaf points into it: callers are the one update worker) */
+  snprintf(kept, sizeof(kept), "%s", path);
+  int dir = walk_to_parent(APP_HOME, 0, kept, make, op, leaf);
+  if(dir < 0) return -1;
+  if(snprintf(new_leaf, NAME_MAX + 1, "%s.ps5theme-new", *leaf) > NAME_MAX) {
+    close(dir);
+    errno = ENAMETOOLONG;
+    return -1;
+  }
+  return dir;
+}
+
+int
+fs_app_stage(const char *rel, const void *data, size_t len) {
+  const char *leaf;
+  char tmp[NAME_MAX + 1];
+  struct stat st, old;
+  int dir = app_parent(rel, 1, "update the app's", &leaf, tmp);
+  if(dir < 0) return -1;
+  mode_t mode = !strcmp(rel, "eboot.bin") ? 0755 : 0644;
+  if(!fstatat(dir, leaf, &st, AT_SYMLINK_NOFOLLOW)) {
+    if(!S_ISREG(st.st_mode)) {
+      close(dir);
+      return refuse("update the app's", rel, "not a plain file");
+    }
+    mode = st.st_mode & 0777;
+  }
+  if(!fstatat(dir, tmp, &old, AT_SYMLINK_NOFOLLOW) && (!S_ISREG(old.st_mode) || unlinkat(dir, tmp, 0))) {
+    close(dir);
+    return refuse("update the app's", rel, "its leftover new copy isn't a plain file");
+  }
+  int fd = openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+  if(fd < 0) {
+    close_keep(dir);
+    return -1;
+  }
+  written(0);
+  const uint8_t *p = data;
+  int ok = !fchmod(fd, mode);   /* (the mode as it was, not as the umask leaves it) */
+  while(ok && len) {
+    ssize_t w = write(fd, p, len);
+    if(w < 0 && errno == EINTR) continue;
+    if(w <= 0) ok = 0;
+    else { p += w; len -= (size_t)w; }
+  }
+  if(fsync(fd)) ok = 0;
+  if(close(fd)) ok = 0;
+  if(!ok) unlinkat(dir, tmp, 0);
+  close_keep(dir);
+  return ok ? 0 : -1;
+}
+
+int
+fs_app_commit(const char *rel) {
+  const char *leaf;
+  char tmp[NAME_MAX + 1];
+  int dir = app_parent(rel, 0, "update the app's", &leaf, tmp);
+  if(dir < 0) return -1;
+  int rc = written(renameat(dir, tmp, dir, leaf));
+  struct stat st;
+  if(rc && errno == ENOENT && !fstatat(dir, leaf, &st, AT_SYMLINK_NOFOLLOW)) rc = 0;   /* (put in place already) */
+  if(!rc) fsync(dir);
+  close_keep(dir);
+  return rc;
+}
+
+int
+fs_app_discard(const char *rel) {
+  const char *leaf;
+  char tmp[NAME_MAX + 1];
+  int dir = app_parent(rel, 0, "update the app's", &leaf, tmp);
+  if(dir < 0) return errno == ENOENT ? 0 : -1;
+  int rc = written(unlinkat(dir, tmp, 0));
+  if(rc && errno == ENOENT) rc = 0;
+  close_keep(dir);
+  return rc;
+}
+
+
 /* `path` opened to read, a regular file inside `root`, reached the way a write is (see the top): never through a
    link. Quiet: -1 with errno (EPERM for a link or anything but a plain file). */
 int

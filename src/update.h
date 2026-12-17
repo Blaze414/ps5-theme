@@ -2,8 +2,12 @@
 #ifndef PS5_THEME_UPDATE_H
 #define PS5_THEME_UPDATE_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 int  version_value(const char *v);   /* "1.23" -> 123, or -1 */
 int  my_version(void);
+int  update_elf_version(const uint8_t *buf, size_t n);   /* a whole build of ps5-theme in memory: its version, or -1 */
 int  instance_lock(int wait_ms);     /* 0 once this copy holds the lock */
 void record_running(void);           /* PID_FILE, once this copy holds the lock */
 int  running_version(void);          /* of the copy answering locally, or -1 */

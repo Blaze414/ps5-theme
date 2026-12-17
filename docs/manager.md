@@ -51,7 +51,14 @@ The library is the home page.
   through only partly. Since 1.89 a clean apply is said once, by its message
   ("Night applied."), and the number of files checked is left to the log.
 - **Import:** imports a theme `.zip`. You can also drop a `.zip` or a
-  folder anywhere on the page.
+  folder anywhere on the page. Since 2.03 an export lists the SHA-256 of each
+  of its files (`checksums.json`), and import checks every file against it
+  first: if any was changed, added or removed since the export, nothing is
+  imported and the message names the file. This catches damage and edits,
+  not someone who also rewrites the list. A `.zip` without the list (exported
+  before 2.03, or made another way) still imports, and the message says it
+  couldn't be checked. Whatever made it, the plugin checks every file it
+  takes in, as it always has.
 - **New theme** opens [a screen of its own](#creating-a-theme) (since 1.89;
   before, a panel above the cards): a name, then how it starts, one of the
   ways being Mix and match. **‹ Library**, **Cancel** or Escape closes it.
@@ -235,8 +242,9 @@ theme's parts on the left, the part you're changing on the right.
   the Appearance theme you pick (those it has artwork for are marked ✦);
   the rest is the console's own, read from it as the page runs. Select a
   tile with a click or **←** **→**; **Games** and **Media** switch rows. It
-  opens on the tile the theme's card shows. Not drawn: your profile picture
-  (a grey circle), what the Welcome, PlayStation Store and Game Library
+  opens on the tile the theme's card shows. The clock and the Control
+  Center's card show the console's own time (its time zone, since 2.03), and
+  the profile picture is the console's (since 2.03). Not drawn: what the Welcome, PlayStation Store and Game Library
   tiles show below the row, and a game's activity cards. The Control Center
   is drawn the same way (since 1.91), measured from a capture of 13.42's:
   the home screen behind it without its artwork and darker, the palette's
@@ -271,16 +279,25 @@ and shapes is read first. If one can't be read, the page says so, with
 ### Preview picture
 
 The picture on the theme's library card: its home screen, drawn as the
-Preview draws it, at 1280×720 (since 1.89; the background alone before). It
-shows the tile whose background the theme changes, or else the game played
-last. The page draws it again a moment after each change it makes to the
+Preview draws it, at 1920×1080 (since 2.02; 1280×720 from 1.89, the
+background alone before), with the console's own pictures at that size. It
+shows the tile whose background the theme changes (one of the console's own
+when it changes the default background, so no game's name and Play button
+sit over it), or else the game played last, in the standard look when the
+theme changes a background (since 2.03; before, the first PlayStation look
+whose artwork it changes). The page draws it again a moment after each change it makes to the
 theme (a picture added or removed, **Save**, **Discard**), so the card
 follows the theme as it changes; and for a theme that has none, or one drawn
-on another day, when the library opens. An empty theme has none: its card
+on another day, once the page opens, on any of its pages (several at once
+show **Drawing previews** with how far it has got). An empty theme has none: its card
 says so. **Choose picture** uses any image instead, such as a photo of your
 TV with the theme applied; **Remove picture** goes back to the home screen.
-The home screen picture is kept with the theme (`home.jpg`) but not
-exported, as it shows your console's games; the one made from the
+Beside it the page draws the theme's Control Center the same way
+(`cc.jpg`, since 2.02), for the Themes app's full-screen preview (Triangle)
+with 2.02; since 2.03 the Themes app draws both itself, live, by the same
+rules and measurements, without the manager having opened. It is never the
+card's picture. The home screen and Control Center pictures
+are kept with the theme but not exported, as they show your console's games; the one made from the
 background (`preview.jpg`) and a chosen one are. None is ever applied to
 the console, and none is a change to Save or Discard.
 
@@ -431,7 +448,7 @@ come in a group per look.
   their canvas size.
 - **Video:** clips in the same container (MP4 or WebM).
 - **Appearance themes:** the artwork of the PlayStation, PlayStation 2, 3
-  and 4 themes in **Settings > Appearance and Sound**: the Control Center's
+  and 4 themes in **Settings > System > Appearance > Appearance and Sound**: the Control Center's
   bottom panel and top-right corner piece, and the home screen's artwork,
   then the colours of the Welcome widgets, the Control Center, the button
   hints, the text and the accent, for every Appearance theme (for the

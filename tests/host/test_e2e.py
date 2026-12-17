@@ -10,6 +10,8 @@ import functools
 import gzip
 import hashlib
 import http.client
+import http.server
+import io
 import json
 import os
 import random
@@ -17,6 +19,7 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -24,6 +27,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import zipfile
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -51,7 +55,11 @@ ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0:halt_on_error=1:abort_on_err
            PS5THEME_TEST_SHELL_CLOSING="/tmp/shell-closing",  # while it exists: the system closing the home screen
            PS5THEME_TEST_CALLED_OFF_MS="1500",             # and clear this long after, the rest was called off
            PS5THEME_TEST_AUTOSTYLE_POLL="1",               # the icon styler looks every second instead of every minute
-           PS5THEME_TEST_AUTOSTYLE_SETTLE="300")           # and takes a title as installed after 5 minutes unchanged
+           PS5THEME_TEST_AUTOSTYLE_SETTLE="300",           # and takes a title as installed after 5 minutes unchanged
+           PS5THEME_TEST_CA="/tmp/gh/ca.pem",              # the stand-in GitHub's certificate authority, besides Mozilla's
+           PS5THEME_TEST_RELEASES="https://localhost:8443/repos/latest",   # its record of the newest release
+           PS5THEME_TEST_DOWNLOADS="https://localhost:8443/download/",     # where it says a release's files are
+           PS5THEME_TEST_APP_OPEN="/data/homebrew/PPSA97103")  # Themes App runs from there while /tmp/ps5-theme-app-open is
 
 
 # ---------------------------------------------------------------- fixtures
@@ -606,7 +614,7 @@ S = {}  # shared state between ordered tests
 
 def t_startup():
     s = status()
-    assert s["fw"] == "13.42" and s["version"] == "2.01" and s["themes"] == [], s
+    assert s["fw"] == "13.42" and s["version"] == "2.05" and s["themes"] == [], s
     listing = open(f"{BASE}/dump/assets-v2-13.42.txt").read()
     assert f"{VSH}/bg_hub_default.dds.zst" in listing
     assert f"{HOME}/bg.png" in listing and "/mnt/rnps/apps/NPXS40099/a.png" in listing
@@ -619,6 +627,27 @@ def t_startup():
     # One notification as it starts, as etaHEN's own: its icon (written beside the plugin's files), a line, a second.
     assert "PS5 Themes is ready: Open the Themes tile, or " in notes and "[no icon]" not in notes and "starting" not in notes, notes
     assert open(f"{BASE}/icon.png", "rb").read() == open("assets/icon0.png", "rb").read()
+
+
+def sysreg_with_look(value, rotation):
+    """A sysreg.002 as the console writes it: each nonzero byte XORed with the 16-byte pattern from rotation."""
+    key = bytes.fromhex("74334e6f763420041124199908164e61")
+    plain = bytearray(os.urandom(16)) + bytearray(0x20000 - 16)
+    for o in range(0x1000, 0x1f000, 0x340):  # other entries
+        plain[o:o + 16] = os.urandom(6) + bytes(10)
+    plain[0x16910:0x16920] = bytes.fromhex("01dd80074000b048") + value.to_bytes(4, "little") + bytes(4)
+    return bytes(b ^ key[(i + rotation) % 16] if b and i >= 16 else b for i, b in enumerate(plain))
+
+
+def t_console_look():
+    """The status gives the console's Appearance look from the system's registry, read again when it changes."""
+    path = "/system_data/settings/sysreg.002"
+    assert status()["look"] == ""  # no registry: no look, the Themes app keeps Default
+    for value, rotation, want in ((3, 8, "ps3"), (0, 14, "default"), (4, 0, "ps4"), (9, 5, "")):
+        write(path, sysreg_with_look(value, rotation))
+        assert status()["look"] == want, (value, rotation)
+    os.remove(path)
+    assert status()["look"] == ""
 
 
 def get_full(path, headers=None):
@@ -1443,9 +1472,24 @@ def t_takeover_when_web_is_down():
         raise AssertionError("the web server still answers")
     except OSError:
         pass
-    # The same version (one that doesn't answer gives way), finding it by the
-    # pid it recorded: on the console the thread name couldn't be found.
-    S["plugin"] = Plugin(timeout=60, env={"PS5THEME_TEST_NO_THREAD_NAMES": "1"})
+    # The copies below are its version (the update tests leave a copy that says it is newer): an older one never
+    # replaces it, even when it doesn't answer.
+    recorded = int(open(f"{BASE}/pid").read().split()[2])
+    same = {"PS5THEME_TEST_NO_THREAD_NAMES": "1", "PS5THEME_TEST_VERSION": "%d.%02d" % divmod(recorded, 100)}
+    # Sent again while it may still be starting (it began under 2 minutes ago): the new copy leaves it alone,
+    # as it would a newer one (since 2.03), so the Themes app and a loader starting it together do no harm.
+    young = subprocess.run([os.path.abspath(ASAN)], env=dict(ENV, **same), cwd="/", capture_output=True, text=True,
+                           timeout=60)
+    assert young.returncode == 0 and old.alive(), young.stdout + young.stderr
+    assert "doesn't answer yet; this copy exits" in log_text(), log_text()[-1500:]
+    own = re.search(rb"PS5THEME-VERSION:(\d)\.(\d\d):", open(ASAN, "rb").read())
+    if recorded > int(own.group(1) + own.group(2)):
+        older = subprocess.run([os.path.abspath(ASAN)], env=dict(ENV, PS5THEME_TEST_NO_THREAD_NAMES="1",
+                               PS5THEME_TEST_STARTING_S="0"), cwd="/", capture_output=True, text=True, timeout=60)
+        assert older.returncode == 0 and old.alive(), older.stdout + older.stderr
+    # The same version once it is older than that (one that doesn't answer gives way), finding it by the pid it
+    # recorded: on the console the thread name couldn't be found.
+    S["plugin"] = Plugin(timeout=60, env=dict(same, PS5THEME_TEST_STARTING_S="0"))
     end = time.time() + 30
     while old.alive():
         assert time.time() < end, "the silent copy did not hand over"
@@ -1453,8 +1497,8 @@ def t_takeover_when_web_is_down():
     assert old.proc.returncode == 0
     text = log_text()
     assert "which doesn't answer on port 8095: asked it by a signal" in text, text[-1500:]
-    pid, start = open(f"{BASE}/pid").read().split()
-    assert int(pid) == S["plugin"].proc.pid and int(start) > 0
+    pid, start, version = open(f"{BASE}/pid").read().split()
+    assert int(pid) == S["plugin"].proc.pid and int(start) > 0 and int(version) == recorded
     assert text.count("carrying on with") == carried + 1, "the new copy did not keep the overlays"
     assert wait_applied("night")["applied"] == "night"
     assert len(mounts_on(HOME)) == 1 and crc_file(f"{HOME}/bg.png") == zlib.crc32(S["bg"])
@@ -2469,14 +2513,14 @@ def t_settings_for_everyday():
     applied" notification, the progress while applying, the notification as it starts. A failure is always said. And
     what the plugin keeps on the console's storage, part by part, where the copies left from another firmware can be
     removed, but never one an overlay shows and never through a link."""
-    assert call("GET", "/api/settings")[1] == {"starts": True, "tips": True, "progress": True}
+    assert call("GET", "/api/settings")[1] == {"starts": True, "tips": True, "progress": True, "updates": True}
     for bad in ({"name": "nope", "on": "1"}, {"name": "tips", "on": "2"}, {"name": "tips"}):
         assert call("POST", "/api/settings", bad)[0] == 400, bad
     assert call("POST", "/api/settings", {"name": "tips", "on": "1"}, token=False)[0] == 403
     try:
         assert call("POST", "/api/settings", {"name": "tips", "on": "0"})[1]["tips"] is False
         assert call("POST", "/api/settings", {"name": "progress", "on": "0"})[1]["progress"] is False
-        assert open(f"{BASE}/settings").read() == "starts=1\ntips=0\nprogress=0\n"
+        assert open(f"{BASE}/settings").read() == "starts=1\ntips=0\nprogress=0\nupdates=1\n"
         at = len(open("/tmp/notifications.txt").read())
         assert call("POST", "/api/apply", {"id": "night"})[0] == 200
         wait_applied("night")
@@ -2489,7 +2533,7 @@ def t_settings_for_everyday():
         S["plugin"] = Plugin()
         wait_applied("night")
         assert "is ready" not in open("/tmp/notifications.txt").read()[at:]
-        assert call("GET", "/api/settings")[1] == {"starts": False, "tips": False, "progress": False}
+        assert call("GET", "/api/settings")[1] == {"starts": False, "tips": False, "progress": False, "updates": True}
     finally:
         for name in ("starts", "tips", "progress"):
             assert call("POST", "/api/settings", {"name": name, "on": "1"})[0] == 200
@@ -2716,6 +2760,318 @@ def t_theme_choices():
         assert call("DELETE", "/api/themes", {"id": theme})[0] == 200
 
 
+# ---------------------------------------------------------------- updates from GitHub (software.c)
+
+GH = "/tmp/gh"
+
+
+class FakeGitHub:
+    """A stand-in for api.github.com and its download hosts on https://localhost:8443, with a certificate of the rig's
+    own authority (PS5THEME_TEST_CA). `release`: the JSON of the newest release (bytes), or a status. `files`: path ->
+    bytes, or ("redirect", where), ("short", bytes) (says its whole length, sends half), ("status", code)."""
+
+    def __init__(self):
+        if not os.path.exists(f"{GH}/server.crt"):
+            os.makedirs(GH, exist_ok=True)
+            with open(f"{GH}/ext.cnf", "w") as f:
+                f.write("subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n")
+            for cmd in (["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                         "-keyout", "ca.key", "-out", "ca.pem", "-days", "30", "-subj", "/CN=ps5-theme rig CA",
+                         "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"],
+                        ["openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                         "-keyout", "server.key", "-out", "server.csr", "-subj", "/CN=localhost"],
+                        ["openssl", "x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+                         "-CAcreateserial", "-out", "server.crt", "-days", "30", "-extfile", "ext.cnf"]):
+                subprocess.run(cmd, cwd=GH, check=True, capture_output=True)
+        self.release, self.files, self.hits = 404, {}, []
+        gh = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def send(self, code, body=b"", headers=()):
+                self.send_response(code)
+                for k, v in headers:
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                gh.hits.append(self.path)
+                if self.path == "/repos/latest":
+                    if isinstance(gh.release, int):
+                        return self.send(gh.release, b'{"message":"no"}')
+                    return self.send(200, gh.release, [("Content-Type", "application/json")])
+                what = gh.files.get(self.path)
+                if what is None and self.path.startswith("/download/"):   # as github.com does: off to its file host
+                    what = ("redirect", "/objects/" + self.path.rsplit("/", 1)[1] + "?sig=" + "x" * 700)
+                if what is None:
+                    what = gh.files.get(self.path.split("?")[0])
+                if isinstance(what, bytes):
+                    return self.send(200, what, [("Content-Type", "application/octet-stream")])
+                if isinstance(what, tuple) and what[0] == "redirect":
+                    return self.send(302, b"", [("Location", what[1])])
+                if isinstance(what, tuple) and what[0] == "short":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(what[1])))
+                    self.end_headers()
+                    self.wfile.write(what[1][:len(what[1]) // 2])
+                    return
+                self.send(what[1] if isinstance(what, tuple) else 404)
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), Handler)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(f"{GH}/server.crt", f"{GH}/server.key")
+        self.srv.socket = ctx.wrap_socket(self.srv.socket, server_side=True)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def gh_asset(name, data, tag, **over):
+    """One file of a release as GitHub lists it; `over` changes a field. Each carries an uploader whose "name" is
+    another file's, which a reader looking for keys anywhere would take."""
+    a = {"uploader": {"login": "someone", "name": "ps5-theme.elf"}, "name": name, "state": "uploaded",
+         "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+         "browser_download_url": f"https://localhost:8443/download/{tag}/{name}"}
+    a.update(over)
+    return a
+
+
+def gh_release(tag, assets, **over):
+    r = {"author": {"login": "someone", "name": "v9.99"}, "name": "ps5-theme.elf", "tag_name": tag,
+         "draft": False, "prerelease": False,
+         "body": 'Not these: "tag_name": "v9.99", {"name": "ps5-theme.elf", "browser_download_url": "https://x/"}',
+         "assets": assets}
+    r.update(over)
+    return json.dumps(r).encode()
+
+
+def software(app=None, timeout=60):
+    """The update state once it is no longer busy."""
+    end = time.time() + timeout
+    while time.time() < end:
+        code, s = call("GET", "/api/software", {"app": app} if app else None)
+        assert code == 200, s
+        if not s["busy"]:
+            return s
+        time.sleep(0.1)
+    raise AssertionError(f"still busy: {s}")
+
+
+def app_zip(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("PPSA97103/", b"")
+        for name, data in files.items():
+            z.writestr("PPSA97103/" + name, data)
+    return buf.getvalue()
+
+
+def t_software_updates():
+    """Updates from the project's newest release on GitHub, as PS5SX2 takes its own: the release's record read only
+    where each field belongs; a file taken only when GitHub lists it uploaded, with a SHA-256, at the address GitHub
+    gives the release's files, and only when what comes down matches; redirects only to GitHub's hosts. The plugin's
+    new copy goes to the update folder; the app's files are written beside the old ones and put in place once the app
+    is closed (eboot.bin last, never its sce_sys), and an update cut off by the console turning off is finished at
+    the next start."""
+    app_dir = "/data/homebrew/PPSA97103"
+    gh = FakeGitHub()
+    try:
+        running = call("GET", "/api/software")[1]["running"]
+        assert call("POST", "/api/software/check", token=False)[0] == 403
+        newer = "9.97"
+        elf = plain_elf(newer)
+        gh.files["/objects/ps5-theme.elf"] = elf
+
+        def check(state, app=None):
+            code, s = call("POST", "/api/software/check")
+            assert code == 200, s
+            s = software(app)
+            assert s["state"] == state, s
+            return s
+
+        gh.release = gh_release("v" + newer, [gh_asset("ps5-theme.elf", elf, "v" + newer)])
+        s = check("available")
+        assert s["latest"] == newer and s["plugin_newer"] and s["plugin_bytes"] == len(elf) and s["app_latest"] is None, s
+        assert s["checked"] > 0 and s["error"] is None, s
+
+        # What isn't taken, and why it says so.
+        good = gh_asset("ps5-theme.elf", elf, "v" + newer)
+        for release, why in ((gh_release("v" + newer, [good], draft=True), "isn't finished"),
+                             (gh_release("v" + newer, [good], prerelease=True), "isn't finished"),
+                             (gh_release(newer, [good]), "isn't named as a version"),
+                             (gh_release("v" + newer, [good]).replace(f'"v{newer}"'.encode(), b'"v9.9\\u0037"'), "isn't named as a version"),
+                             (gh_release("v" + newer, [gh_asset("ps5-theme.elf", elf, "v" + newer, digest=None)]), "no usable"),
+                             (gh_release("v" + newer, [gh_asset("ps5-theme.elf", elf, "v" + newer, digest="sha1:" + "0" * 40)]), "no usable"),
+                             (gh_release("v" + newer, [gh_asset("ps5-theme.elf", elf, "v" + newer, state="starter")]), "no usable"),
+                             (gh_release("v" + newer, [gh_asset("ps5-theme.elf", elf, "v" + newer, size=len(elf) + 1)]), None),
+                             (gh_release("v" + newer, [gh_asset("ps5-theme.elf", elf, "v" + newer,
+                               browser_download_url="https://localhost:8443/elsewhere/ps5-theme.elf")]), "no usable"),
+                             (gh_release("v" + newer, []), "no usable"),
+                             (b'{"tag_name": "v9.97", "assets": [', "couldn't be read"),
+                             (404, "no release on GitHub yet"), (403, "try again in an hour"), (429, "try again in an hour"),
+                             (500, "GitHub answered 500")):
+            gh.release = release
+            if why is None:
+                continue
+            s = check("failed")
+            assert why in s["error"], (why, s)
+
+        # The same version, or an older one: nothing to install.
+        for tag in ("v" + running, "v1.80"):
+            gh.release = gh_release(tag, [gh_asset("ps5-theme.elf", elf, tag)])
+            s = check("current")
+            assert not s["plugin_newer"], s
+            assert call("POST", "/api/software/install")[0] == 409
+
+        # Downloads that don't match what GitHub lists: nothing is written.
+        gh.release = gh_release("v" + newer, [good])
+        check("available")
+        upd = f"{BASE}/update/ps5-theme.elf"
+        for path, what, why in (("/objects/ps5-theme.elf", elf[:-1] + bytes([elf[-1] ^ 1]), "didn't download as GitHub lists it"),
+                                ("/objects/ps5-theme.elf", ("short", elf), "ended early"),
+                                ("/download/v9.97/ps5-theme.elf", ("redirect", "https://example.com/x"), "isn't one of GitHub's servers"),
+                                ("/download/v9.97/ps5-theme.elf", ("redirect", "http://localhost:8443/objects/ps5-theme.elf"), "doesn't follow"),
+                                ("/objects/ps5-theme.elf", ("status", 503), "GitHub answered 503")):
+            saved = dict(gh.files)
+            gh.files[path] = what
+            assert call("POST", "/api/software/install")[0] == 200
+            s = software()
+            gh.files = saved
+            assert s["state"] == "failed" and why in s["error"], (why, s)
+            assert not os.path.exists(upd), why
+        # A file that matches its listing but isn't the version the release is named for.
+        other = plain_elf("9.96")
+        gh.files["/objects/ps5-theme.elf"] = other
+        gh.release = gh_release("v" + newer, [gh_asset("ps5-theme.elf", other, "v" + newer)])
+        check("available")
+        assert call("POST", "/api/software/install")[0] == 200
+        s = software()
+        assert s["state"] == "failed" and "isn't PS5 Themes 9.97" in s["error"], s
+        assert not os.path.exists(upd)
+
+        # The plugin's update: through GitHub's redirect to its file host, into the update folder.
+        gh.files["/objects/ps5-theme.elf"] = elf
+        gh.release = gh_release("v" + newer, [good])
+        check("available")
+        code, s = call("POST", "/api/software/install")
+        assert code == 200 and s["busy"], s
+        assert call("POST", "/api/software/install")[0] in (200, 409)
+        s = software()
+        assert s["state"] == "done" and s["error"] is None, s
+        assert open(upd, "rb").read() == elf
+        os.unlink(upd)   # (before the running copy hands over to it: that has its own tests)
+        assert any(h.startswith("/objects/ps5-theme.elf?sig=") for h in gh.hits), gh.hits
+
+        # Looking by itself: at most once a day, and only with "updates" on.
+        before = gh.hits.count("/repos/latest")
+        assert call("POST", "/api/software/check", {"auto": "1"})[0] == 200
+        software()
+        assert gh.hits.count("/repos/latest") == before, "looked again within a day"
+        os.unlink(f"{BASE}/software")
+        assert call("POST", "/api/software/check", {"auto": "1"})[0] == 200
+        software()
+        assert gh.hits.count("/repos/latest") == before + 1
+        try:
+            assert call("POST", "/api/settings", {"name": "updates", "on": "0"})[0] == 200
+            os.unlink(f"{BASE}/software")
+            assert call("POST", "/api/software/check", {"auto": "1"})[0] == 200
+            s = software()
+            assert gh.hits.count("/repos/latest") == before + 1 and not s["automatic"], "looked with updates off"
+        finally:
+            assert call("POST", "/api/settings", {"name": "updates", "on": "1"})[0] == 200
+
+        # The app: its files from the release's zip, only once it is closed, its sce_sys left alone.
+        shutil.rmtree("/data/homebrew", ignore_errors=True)
+        write(f"{app_dir}/eboot.bin", b"old eboot")
+        os.chmod(f"{app_dir}/eboot.bin", 0o777)
+        write(f"{app_dir}/assets/a.txt", b"old a")
+        write(f"{app_dir}/sce_sys/param.json", b'{"old": 1}')
+        before = snapshot(app_dir)
+        cur = gh_asset("ps5-theme.elf", plain_elf(running), "v" + running)
+        gh.files["/objects/ps5-theme.elf"] = plain_elf(running)
+
+        def with_app(zipped):
+            gh.files["/objects/PS5ThemesApp-1.4.zip"] = zipped
+            gh.release = gh_release("v" + running, [cur, gh_asset("PS5ThemesApp-1.4.zip", zipped, "v" + running)])
+            return check("available", "1.3")
+
+        new_eboot = random.Random(5).randbytes(8192)   # (a zip of a size an app could be)
+        s = with_app(app_zip({"eboot.bin": new_eboot, "assets/a.txt": b"new a", "assets/sub/b.txt": b"new b",
+                              "sce_sys/param.json": b'{"new": 1}', "sce_module/libc.prx": b"lib"}))
+        assert s["app_latest"] == "1.4" and s["app_newer"] and not s["plugin_newer"], s
+        assert not software("1.4")["app_newer"] and software("1.4")["state"] == "current"
+        if os.path.exists("/tmp/ps5-theme-app-open"):
+            os.unlink("/tmp/ps5-theme-app-open")
+        code, s = call("POST", "/api/software/install", {"app": "1.3"})
+        assert code == 409 and "while it is open" in s["error"], s
+        assert call("POST", "/api/software/install", {"app": "one"})[0] == 409
+        open("/tmp/ps5-theme-app-open", "w").close()
+        assert call("POST", "/api/software/install", {"app": "1.3"})[0] == 200
+        end = time.time() + 30
+        while call("GET", "/api/software")[1]["state"] != "waiting":
+            assert time.time() < end, call("GET", "/api/software")[1]
+            time.sleep(0.1)
+        assert open(f"{app_dir}/eboot.bin", "rb").read() == b"old eboot", "put in place while the app was open"
+        assert os.path.exists(f"{app_dir}/eboot.bin.ps5theme-new")
+        assert open(f"{BASE}/app-update").read().startswith("stage\n")
+        os.unlink("/tmp/ps5-theme-app-open")
+        s = software()
+        assert s["state"] == "done", s
+        assert open(f"{app_dir}/eboot.bin", "rb").read() == new_eboot
+        assert os.stat(f"{app_dir}/eboot.bin").st_mode & 0o777 == 0o777, "the file's mode wasn't kept"
+        assert open(f"{app_dir}/assets/a.txt", "rb").read() == b"new a"
+        assert open(f"{app_dir}/assets/sub/b.txt", "rb").read() == b"new b"
+        assert open(f"{app_dir}/sce_sys/param.json", "rb").read() == b'{"old": 1}', "its sce_sys was changed"
+        assert not os.path.exists(f"{app_dir}/sce_module"), "its sce_module was written"
+        assert not [p for p in snapshot(app_dir) if p.endswith(".ps5theme-new")]
+        assert not os.path.exists(f"{BASE}/app-update")
+        assert "Themes App updated" in open("/tmp/notifications.txt").read()
+        assert not os.path.exists(upd), "the plugin's copy was downloaded though it isn't newer"
+
+        # A zip reaching out of the app's folder, or into its sce_sys by another name: refused, nothing changed.
+        before = snapshot(app_dir)
+        pad = {"assets/pad.bin": random.Random(6).randbytes(2048)}
+        for files in ({"assets/../../evil.txt": b"x", "eboot.bin": b"e"}, {"assets/x.txt": b"x"},
+                      {"eboot.bin": b"e", "Sce_sys/param.json": b"x"}, {"eboot.bin": b"e", "assets/.hidden": b"x"}):
+            files = dict(pad, **files)
+            with_app(app_zip(files))
+            open("/tmp/ps5-theme-app-open", "w").close()
+            assert call("POST", "/api/software/install", {"app": "1.3"})[0] == 200
+            os.unlink("/tmp/ps5-theme-app-open")
+            s = software()
+            assert s["state"] == "failed", (files, s)
+            assert snapshot(app_dir) == before, files
+            assert not os.path.exists("/data/homebrew/evil.txt") and not os.path.exists(f"{BASE}/app-update")
+
+        # Cut off by the console turning off: put in place, or taken out, at the next start.
+        write(f"{app_dir}/eboot.bin.ps5theme-new", b"finished eboot")
+        write(f"{app_dir}/assets/a.txt.ps5theme-new", b"finished a")
+        write(f"{BASE}/app-update", b"commit\nassets/a.txt\neboot.bin\n")
+        S["plugin"].kill()
+        S["plugin"] = Plugin()
+        assert open(f"{app_dir}/eboot.bin", "rb").read() == b"finished eboot"
+        assert open(f"{app_dir}/assets/a.txt", "rb").read() == b"finished a"
+        assert not os.path.exists(f"{BASE}/app-update")
+        write(f"{app_dir}/assets/a.txt.ps5theme-new", b"half")
+        write(f"{BASE}/app-update", b"stage\nassets/a.txt\neboot.bin\n")
+        S["plugin"].kill()
+        S["plugin"] = Plugin()
+        assert open(f"{app_dir}/assets/a.txt", "rb").read() == b"finished a"
+        assert not os.path.exists(f"{app_dir}/assets/a.txt.ps5theme-new") and not os.path.exists(f"{BASE}/app-update")
+    finally:
+        gh.close()
+        shutil.rmtree("/data/homebrew", ignore_errors=True)
+        for p in (f"{BASE}/update/ps5-theme.elf", "/tmp/ps5-theme-app-open", f"{BASE}/app-update"):
+            if os.path.exists(p):
+                os.unlink(p)
+
+
 def t_settings_and_duplicate():
     assert call("POST", "/api/theme/settings", {"id": "night", "name": "Night Sky\nfw=any"})[0] == 200
     ini = open(f"{BASE}/themes/night/theme.ini").read()
@@ -2775,6 +3131,45 @@ def t_discard_applies_only_when_needed():
         call("DELETE", "/api/themes", {"id": "redo"})
 
 
+def t_live_preview_inputs():
+    """What the Themes app needs to draw a theme's home screen itself, all read-only: a theme's own texture as a
+    picture (as the console's are), each theme file's change time (an edit is seen by its time: a replaced texture
+    keeps its size), the console's time zone, and the profile picture the console shows (a user's by ID, else the
+    one changed last)."""
+    assert call("POST", "/api/themes", {"id": "live", "name": "Live"})[0] == 200
+    tex = f"{VSH}/bg_hub_default.dds.zst"
+    with open(tex, "rb") as f:
+        assert put_file("live", tex, f.read())[0] == 200
+    for width in ("", "1920"):
+        q = {"path": tex, **({"width": width} if width else {})}
+        mine, stock = call("GET", "/api/theme/picture", {"id": "live", **q}), call("GET", "/api/asset/picture", q)
+        assert mine[0] == 200 and mine == stock, (width, mine[0], mine[1][:8])
+    for q, code in (({"id": "live", "path": f"{VSH}/bg_NPXS40037.dds.zst"}, 404), ({"id": "nope", "path": tex}, 404),
+                    ({"id": "live", "path": "/etc/passwd"}, 404), ({"id": "live", "path": tex, "width": "x"}, 400)):
+        assert call("GET", "/api/theme/picture", q)[0] == code, q
+    files = call("GET", "/api/theme/files", {"id": "live"})[1]["files"]
+    assert files and all(isinstance(f["time"], int) and abs(f["time"] - time.time()) < 600 for f in files), files
+    tz = status()["tz"]
+    assert isinstance(tz, int) and abs(tz) <= 14 * 3600 and tz % 900 == 0, tz
+
+    prof = "/system_data/priv/cache/profile"
+    a, b = b"\x89PNG first", b"\x89PNG second"
+    write(f"{prof}/0x1C6EA8A0/avatar.png", a)
+    write(f"{prof}/0x0000BEEF/avatar.png", b)
+    os.utime(f"{prof}/0x1C6EA8A0/avatar.png", (time.time() - 100, time.time() - 100))
+    try:
+        assert call("GET", "/api/avatar") == (200, b)   # the one changed last
+        assert call("GET", "/api/avatar", {"user": "1c6ea8a0"}) == (200, a)
+        assert call("GET", "/api/avatar", {"user": "1C6EA8A0"}) == (200, a)
+        for bad in ("1c6ea8a", "1c6ea8a0/", "../../etc", "zzzzzzzz"):
+            assert call("GET", "/api/avatar", {"user": bad})[0] == 400, bad
+        assert call("GET", "/api/avatar", {"user": "00000001"})[0] == 404
+    finally:
+        shutil.rmtree(prof, ignore_errors=True)
+    assert call("GET", "/api/avatar")[0] == 404
+    assert call("DELETE", "/api/themes", {"id": "live"})[0] == 200
+
+
 def t_console_pictures():
     """The manager draws the console's own pictures where a theme leaves things as they are, read-only: an
     interface icon (iconid_*) by id from the console's copy of its interface file, with a policy that keeps an SVG
@@ -2798,6 +3193,20 @@ def t_console_pictures():
     code, pic = call("GET", "/api/asset/picture", {"path": f"{VSH}/bg_hub_default.dds.zst"})
     assert code == 200 and struct.unpack("<II", pic[:8]) == (64, 32) and len(pic) == 8 + 64 * 32 * 4, (code, pic[:8])
     assert hashlib.sha256(pic[8:]).hexdigest() == "0132341884b3a41069d833177973cdb3f8d90208478e68bb950d7c7b2751cd08"
+    # as wide as asked: the smallest of a quarter, half and full size that is (the home screen pictures, at 1920)
+    for want, size in (("64", (64, 32)), ("65", (128, 64)), ("128", (128, 64)), ("1920", (256, 128))):
+        code, big = call("GET", "/api/asset/picture", {"path": f"{VSH}/bg_hub_default.dds.zst", "width": want})
+        assert code == 200 and struct.unpack("<II", big[:8]) == size and len(big) == 8 + size[0] * size[1] * 4, (want, code, big[:8])
+        if size == (64, 32):
+            assert big == pic
+        else:   # each pixel of a smaller one is about the average of the larger one's square
+            k, (w, h), small = size[0] // 64, size, struct.unpack(f"{64 * 32 * 4}B", pic[8:])
+            px = struct.unpack(f"{w * h * 4}B", big[8:])
+            for (x, y) in ((0, 0), (31, 15), (63, 31), (17, 9)):
+                sq = [px[((y * k + j) * w + x * k + i) * 4 + 1] for j in range(k) for i in range(k)]
+                assert abs(sum(sq) / len(sq) - small[(y * 64 + x) * 4 + 1]) <= 2, (want, x, y)
+    for bad in ("-1", "x", "8193"):
+        assert call("GET", "/api/asset/picture", {"path": f"{VSH}/bg_hub_default.dds.zst", "width": bad})[0] == 400, bad
     for path in (f"{HOME}/bg.png", "/etc/passwd", f"{VSH}/../../etc/passwd"):
         assert call("GET", "/api/asset/picture", {"path": path})[0] == 403, path
 
@@ -3574,6 +3983,13 @@ def t_preview_pictures():
     assert call("DELETE", "/api/theme/preview", {"id": "night", "kind": "home"})[0] == 200
     assert night()["homeTime"] == 0
 
+    # Its Control Center, drawn beside it: never the card's picture; listed with its time.
+    assert night()["ccTime"] == 0
+    assert put("cc", home)[0] == 200
+    assert night()["ccTime"] > 0 and night()["cover"] == "background" and shown(kind="cc")[1] == home
+    assert call("DELETE", "/api/theme/preview", {"id": "night", "kind": "cc"})[0] == 200
+    assert night()["ccTime"] == 0 and shown(kind="cc")[0] == 404
+
     # Removing the chosen picture shows the background one again.
     assert night()["cover"] == "background" and shown()[1] == pic
     assert call("DELETE", "/api/theme/preview", {"id": "night", "kind": "background"})[0] == 200
@@ -3689,6 +4105,7 @@ def t_save_and_discard():
     preview = lambda kind: call("PUT", "/api/theme/preview", {"id": "night", "kind": kind, "crc": f"{zlib.crc32(pic):08x}"}, pic)
     assert preview("background")[0] == 200 and night()["unsaved"] is False
     assert preview("home")[0] == 200 and night()["unsaved"] is False
+    assert preview("cc")[0] == 200 and night()["unsaved"] is False
     assert call("DELETE", "/api/theme/preview", {"id": "night", "kind": "home"})[0] == 200 and night()["unsaved"] is False
     assert preview("picture")[0] == 200 and night()["unsaved"] is True
     assert call("POST", "/api/theme/discard", {"id": "night"})[0] == 200
@@ -4489,6 +4906,65 @@ def t_page_builds_playlists():
     write("/tmp/playlist.js", PLAYLIST_JS.encode())
     out = subprocess.run(["node", "/tmp/playlist.js", WEB_LIB], capture_output=True, text=True)
     assert out.returncode == 0 and "playlist ok" in out.stdout, out.stdout + out.stderr
+
+
+CHECKSUM_JS = r"""
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const web = path.join(process.argv[2], "..");
+const crcTable = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const File = globalThis.File || require("buffer").File;  /* (node 18 has it in buffer only) */
+const crc32 = b => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const code = ["lib/checksum.js", "library/zip.js"].map(f => fs.readFileSync(path.join(web, f), "utf8")).join("\n");
+const { sha256Hex, exportChecksums, checkExport, readZip, makeZip, CHECKSUMS } =
+  new Function("crc32", "File", code + ";return { sha256Hex, exportChecksums, checkExport, readZip, makeZip, CHECKSUMS };")(
+    crc32, File);
+const ok = (cond, what) => { if (!cond) throw new Error(what); };
+const enc = s => new TextEncoder().encode(s);
+/* NIST FIPS 180-2 vectors, then lengths around the block edges against node's own */
+ok(sha256Hex(enc("")) === "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty");
+ok(sha256Hex(enc("abc")) === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "abc");
+ok(sha256Hex(enc("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) === "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", "448 bits");
+ok(sha256Hex(new Uint8Array(1000000).fill(0x61)) === "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "a million a");
+for (let n = 0; n < 300; n++) {
+  const b = crypto.randomBytes(n);
+  ok(sha256Hex(b) === crypto.createHash("sha256").update(b).digest("hex"), "length " + n);
+}
+const big = crypto.randomBytes(50 << 20), t0 = Date.now();
+ok(sha256Hex(big) === crypto.createHash("sha256").update(big).digest("hex"), "50 MB");
+const ms = Date.now() - t0;
+(async () => {
+  const files = [{ path: "theme.ini", data: enc("name=Night\n") }, { path: "files/system_ex/vsh_asset/bg_x.dds", data: crypto.randomBytes(5000) },
+                 { path: "music.wav", data: crypto.randomBytes(70000) }];
+  const zipOf = list => readZip(new File([makeZip(list)], "t.zip"));
+  const sums = { path: CHECKSUMS, data: exportChecksums(files) };
+  ok(await checkExport(await zipOf([...files, sums])) === "checked", "export as made");
+  ok(await checkExport(await zipOf(files)) === "none", "export without checksums");
+  const refused = async (list, why) => {
+    try { await checkExport(await zipOf(list)); } catch (e) { ok(e.message.includes(why), e.message); return; }
+    throw new Error("not refused: " + why);
+  };
+  const flipped = files.map(f => ({ ...f, data: new Uint8Array(f.data) }));   /* (a copy: Buffer#slice is a view) */
+  flipped[1].data[1234] ^= 1;
+  await refused([...flipped, sums], "bg_x.dds was changed");
+  await refused([...files, { path: "extra.txt", data: enc("x") }, sums], "extra.txt was added");
+  await refused([files[0], files[2], sums], "bg_x.dds is missing");
+  await refused([...files, { path: CHECKSUMS, data: enc("{not json") }], "list of checksums is damaged");
+  /* a theme inside a folder of the zip */
+  const nested = [...files, sums].map(f => ({ ...f, path: "Night/" + f.path }));
+  ok(await checkExport(await zipOf(nested), "Night/") === "checked", "theme in a folder");
+  console.log(`checksums ok (50 MB in ${ms} ms)`);
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def t_page_checks_exports():
+    """An export lists the SHA-256 of each of its files (the page's own SHA-256, checked against FIPS 180-2's
+    vectors and node's); import takes it only as it was exported: a changed, added or missing file, or a damaged
+    list, refuses the whole theme. An export without the list (before 2.03) still imports, unchecked."""
+    write("/tmp/checksum.js", CHECKSUM_JS.encode())
+    out = subprocess.run(["node", "/tmp/checksum.js", WEB_LIB], capture_output=True, text=True)
+    assert out.returncode == 0 and "checksums ok" in out.stdout, out.stdout + out.stderr
+    print("   ", out.stdout.strip())
 
 
 STYLEMATCH_JS = r"""
@@ -5959,13 +6435,13 @@ def t_privilege_failure_exits_cleanly():
     assert "could not raise privileges" in open("/tmp/init-fail.txt").read()  # kernel log line
 
 
-TESTS = [t_startup, t_ui_and_icon_served, t_mutations_need_token, t_create_theme_rules, t_asset_search,
+TESTS = [t_startup, t_console_look, t_ui_and_icon_served, t_mutations_need_token, t_create_theme_rules, t_asset_search,
          t_upload_is_verified, t_apply_verifies_and_is_read_only, t_reapply_picks_up_edits,
          t_stock_mirror_and_linked_staging, t_stage_folders_reused_without_links,
          t_firmware_mismatch_is_refused, t_delete_rules, t_concurrent_requests_during_apply,
          t_restore_stock_cleans_up, t_overlays_reach_system_views, t_crash_loop_takes_theme_down, t_busy_overlay_is_never_forced, t_recovers_after_hard_kill, t_update_from_payload_manager, t_update_from_plain_elf, t_update_hands_over, t_update_at_boot, t_web_comes_back_after_rest_mode, t_takeover_when_web_is_down, t_stop_tool_keeps_the_theme, t_installed_stop_tools_kept_current, t_exits_put_the_root_back, t_stop_tool_output_closed, t_no_stop_while_the_home_screen_has_the_font, t_failed_write_closes_its_file, t_survives_malformed_and_abusive_requests,
-         t_slow_clients_do_not_block_others, t_deep_folders_are_not_walked, t_nothing_deleted_under_a_mount, t_pictures_are_revalidated, t_log_rotates, t_media_policy, t_svg_subset, t_who_can_open_the_manager, t_settings_for_everyday, t_music, t_music_playlist, t_theme_choices, t_settings_and_duplicate, t_mix_and_match, t_writes_from_many_threads_stay_whole, t_every_combination_holds, t_status_keeps_its_walk, t_storage_reserve, t_console_pictures, t_icon_style_for_titles_installed_later, t_themes_of_many_folders, t_preview_pictures, t_save_and_discard, t_save_applies_only_when_needed, t_discard_applies_only_when_needed, t_discard_cut_off_is_put_back, t_cut_off_uploads_are_not_theme_files,
-         t_home_background_textures, t_interface_pictures, t_title_pictures, t_fonts, t_bc7_keeps_transparency, t_page_writes_the_consoles_zstd_frames, t_page_builds_playlists, t_page_tells_styled_icons, t_page_reads_the_home_rows, t_page_draws_the_control_center, t_page_bleeds_colour_into_clear_pixels, t_page_places_textures_against_their_edge, t_texture_sources, t_appearance_textures, t_shellui_exit_releases_sandbox, t_home_user_out_when_rest_begins, t_rests_in_a_row_keep_the_theme, t_sandbox_names_come_back, t_other_mounts_in_closed_sandboxes, t_overlays_come_out_newest_view_first, t_shellui_guard_holds_up, t_crash_takes_overlays_out_of_shellui, t_shellui_exits_during_apply, t_title_where, t_watch_files, t_home_music_at9, t_long_mount_paths_use_parent_folder, t_system_is_byte_identical_afterwards, t_crash_is_reported_and_recovered,
+         t_slow_clients_do_not_block_others, t_deep_folders_are_not_walked, t_nothing_deleted_under_a_mount, t_pictures_are_revalidated, t_log_rotates, t_media_policy, t_svg_subset, t_who_can_open_the_manager, t_settings_for_everyday, t_software_updates, t_music, t_music_playlist, t_theme_choices, t_settings_and_duplicate, t_mix_and_match, t_writes_from_many_threads_stay_whole, t_every_combination_holds, t_status_keeps_its_walk, t_storage_reserve, t_console_pictures, t_live_preview_inputs, t_icon_style_for_titles_installed_later, t_themes_of_many_folders, t_preview_pictures, t_save_and_discard, t_save_applies_only_when_needed, t_discard_applies_only_when_needed, t_discard_cut_off_is_put_back, t_cut_off_uploads_are_not_theme_files,
+         t_home_background_textures, t_interface_pictures, t_title_pictures, t_fonts, t_bc7_keeps_transparency, t_page_writes_the_consoles_zstd_frames, t_page_builds_playlists, t_page_checks_exports, t_page_tells_styled_icons, t_page_reads_the_home_rows, t_page_draws_the_control_center, t_page_bleeds_colour_into_clear_pixels, t_page_places_textures_against_their_edge, t_texture_sources, t_appearance_textures, t_shellui_exit_releases_sandbox, t_home_user_out_when_rest_begins, t_rests_in_a_row_keep_the_theme, t_sandbox_names_come_back, t_other_mounts_in_closed_sandboxes, t_overlays_come_out_newest_view_first, t_shellui_guard_holds_up, t_crash_takes_overlays_out_of_shellui, t_shellui_exits_during_apply, t_title_where, t_watch_files, t_home_music_at9, t_long_mount_paths_use_parent_folder, t_system_is_byte_identical_afterwards, t_crash_is_reported_and_recovered,
          t_privilege_failure_exits_cleanly]
 
 

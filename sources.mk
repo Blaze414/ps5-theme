@@ -6,10 +6,18 @@
 CORE_SRCS := src/main.c src/status.c src/theme.c src/apply.c src/watch.c src/diag.c src/update.c src/running.c \
              src/mounts.c src/shellui.c src/autostyle.c src/tile.c src/log.c src/crash.c src/fsguard.c src/prefs.c \
              src/policy.c src/verify.c src/svg.c src/png.c src/inflate.c src/rco.c src/font.c src/atrac9.c \
-             src/texture.c src/zstd.c src/sha256.c \
+             src/texture.c src/zstd.c src/sha256.c src/https.c src/software.c \
              src/http.c src/routes.c src/access.c src/store.c src/upload.c src/api_themes.c src/api_files.c \
              src/api_parts.c src/api_style.c src/api_mix.c src/api_console.c src/api_diag.c src/api_system.c
 CORE_HDRS := $(wildcard src/*.h)
+
+# Mbed TLS, for https.c (the plugin's updates): the release the Dockerfiles fetch into MBEDTLS_DIR, pinned there by its
+# SHA-256, built with src/tls_config.h. Its own code is built without the plugin's -Werror, into a library of its own.
+# https.c embeds Mozilla's certificate authorities (TLS_EMBED), as curl publishes them.
+MBEDTLS_DIR   ?= /opt/mbedtls
+MBEDTLS_SRCS  := $(wildcard $(MBEDTLS_DIR)/library/*.c)
+MBEDTLS_FLAGS := -I$(MBEDTLS_DIR)/include -DMBEDTLS_USER_CONFIG_FILE='"tls_config.h"'
+TLS_EMBED     := assets/cacert.pem
 
 # The manager's page: web/index.html lists the style sheets and scripts, tools/bundle_page.py joins them.
 PAGE_SRCS := web/index.html $(wildcard web/css/*.css web/js/*.js web/js/*/*.js)

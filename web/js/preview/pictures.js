@@ -6,7 +6,7 @@
    background when the background is added (kind "background"), and one the
    user chooses (kind "picture"), which is shown instead. */
 
-const PREVIEW_W = 1280, PREVIEW_H = 720;
+const PREVIEW_W = 1920, PREVIEW_H = 1080;   /* the console's own interface size, and the Themes app's screen */
 
 const PREVIEW_FILES = [["background", "preview.jpg"], ["picture", "picture.jpg"], ["iconbg", "icon-backdrop.jpg"]];   /* in a theme .zip */
 const coverUrl = t => `/api/theme/preview?${q({ id: t.id })}&v=${t.coverTime}-${stamp}-${homeDrawnAt.get(t.id) || 0}`;
@@ -24,7 +24,7 @@ async function previewJpeg(src, w, h, fit) {
     dw = w * sc; dh = h * sc;
   }
   ctx.drawImage(src, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
-  const blob = await new Promise(resolve => c.toBlob(resolve, "image/jpeg", 0.85));
+  const blob = await new Promise(resolve => c.toBlob(resolve, "image/jpeg", 0.92));
   if (!blob) throw new Error("this browser could not make the picture");
   await loadImage(URL.createObjectURL(blob)).then(img => URL.revokeObjectURL(img.src));  /* check it reads back */
   return blob;

@@ -394,11 +394,13 @@ texture_validate(const char *cand, const char *stock, char *why, size_t len) {
 
    The preview draws the console's own artwork (its home backgrounds, the Appearance themes' pieces) where a theme
    leaves it, so what it shows is what the console shows. The browser can't read them: they are zstd-compressed BC7
-   using all eight of its modes. They are decoded here, read-only, to one pixel per 4x4 block (each the block's
-   average, weighted by how opaque its pixels are): a 4K background becomes 960x540. BC7 as Microsoft specifies it;
-   the tables are the specification's, checked against Pillow's decoder on the console's own files. */
+   using all eight of its modes. They are decoded here, read-only, at a quarter, half or full size: each pixel the
+   average of a 4x4, 2x2 or 1x1 square, weighted by how opaque its pixels are. A 4K background is 960x540 at a quarter
+   and 1920x1080 at half, the size the home screen pictures are drawn at. BC7 as Microsoft specifies it; the tables
+   are the specification's, checked against Pillow's decoder on the console's own files. */
 
-#define PREVIEW_MAX_PIXELS (1u << 20)   /* a quarter-size picture of up to 4096x4096 */
+#define PREVIEW_MAX_PIXELS (1u << 20)   /* 4x4 blocks: textures up to 4096x4096 */
+#define PICTURE_MAX_PIXELS (1u << 22)   /* a picture sent: 16 MiB of RGBA, a 4K texture at half size at most */
 
 static const uint16_t bc7_part2[64] = {
   0xcccc, 0x8888, 0xeeee, 0xecc8, 0xc880, 0xfeec, 0xfec8, 0xec80, 0xc800, 0xffec, 0xfe80, 0xe800, 0xffe8, 0xff00,
@@ -526,7 +528,7 @@ bc1_block(const uint8_t *b, uint8_t px[64]) {
 }
 
 int
-texture_preview_mem(const uint8_t *d, size_t len, uint8_t **rgba, uint32_t *ow, uint32_t *oh) {
+texture_preview_mem(const uint8_t *d, size_t len, uint32_t want, uint8_t **rgba, uint32_t *ow, uint32_t *oh) {
   texture_info_t t;
   *rgba = NULL;
   if(texture_parse(d, len, &t) || !t.known) return -1;
@@ -535,7 +537,12 @@ texture_preview_mem(const uint8_t *d, size_t len, uint8_t **rgba, uint32_t *ow, 
   if(!bc7 && !bc1 && pb != 4) return -1;
   uint32_t bw = (t.width + 3) / 4, bh = (t.height + 3) / 4;
   if((uint64_t)bw * bh > PREVIEW_MAX_PIXELS) return -1;
-  uint8_t *out = malloc((size_t)bw * bh * 4);
+  /* the smallest of a quarter, half and full size that is `want` pixels wide, and not more pixels than are sent */
+  uint32_t s = 4;
+  while(s > 1 && (t.width + s - 1) / s < want) s /= 2;
+  while(s < 4 && (uint64_t)((t.width + s - 1) / s) * ((t.height + s - 1) / s) > PICTURE_MAX_PIXELS) s *= 2;
+  uint32_t w = (t.width + s - 1) / s, h = (t.height + s - 1) / s, per = 4 / s;
+  uint8_t *out = malloc((size_t)w * h * 4);
   if(!out) return -1;
   const uint8_t *data = d + t.header_len;   /* the first mip of the first layer */
   uint8_t px[64];
@@ -548,36 +555,42 @@ texture_preview_mem(const uint8_t *d, size_t len, uint8_t **rgba, uint32_t *ow, 
           uint32_t x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
           if(x >= t.width) x = t.width - 1;
           if(y >= t.height) y = t.height - 1;
-          const uint8_t *s = data + ((size_t)y * t.width + x) * 4;
-          px[i * 4] = s[bgra ? 2 : 0]; px[i * 4 + 1] = s[1]; px[i * 4 + 2] = s[bgra ? 0 : 2];
-          px[i * 4 + 3] = t.dxgi == 87 || t.dxgi == 91 || pb != 4 ? 255 : s[3];
+          const uint8_t *src = data + ((size_t)y * t.width + x) * 4;
+          px[i * 4] = src[bgra ? 2 : 0]; px[i * 4 + 1] = src[1]; px[i * 4 + 2] = src[bgra ? 0 : 2];
+          px[i * 4 + 3] = t.dxgi == 87 || t.dxgi == 91 || pb != 4 ? 255 : src[3];
         }
       }
-      /* the block's average, its colour weighted by how opaque each pixel is, and only the pixels inside the picture */
-      uint32_t r = 0, g = 0, b = 0, a = 0, n = 0;
-      for(int i = 0; i < 16; i++) {
-        if(bx * 4 + (i & 3) >= t.width || by * 4 + (i >> 2) >= t.height) continue;
-        const uint8_t *p = px + i * 4;
-        r += p[0] * p[3]; g += p[1] * p[3]; b += p[2] * p[3]; a += p[3]; n++;
+      /* each square's average, its colour weighted by how opaque each pixel is, and only the pixels inside the picture */
+      for(uint32_t sy = 0; sy < per; sy++) {
+        for(uint32_t sx = 0; sx < per; sx++) {
+          uint32_t X = bx * per + sx, Y = by * per + sy, r = 0, g = 0, b = 0, a = 0, n = 0;
+          if(X >= w || Y >= h) continue;
+          for(int i = 0; i < 16; i++) {
+            if((uint32_t)(i & 3) / s != sx || (uint32_t)(i >> 2) / s != sy) continue;
+            if(bx * 4 + (i & 3) >= t.width || by * 4 + (i >> 2) >= t.height) continue;
+            const uint8_t *p = px + i * 4;
+            r += p[0] * p[3]; g += p[1] * p[3]; b += p[2] * p[3]; a += p[3]; n++;
+          }
+          uint8_t *o = out + ((size_t)Y * w + X) * 4;
+          o[0] = a ? (uint8_t)(r / a) : 0; o[1] = a ? (uint8_t)(g / a) : 0; o[2] = a ? (uint8_t)(b / a) : 0;
+          o[3] = n ? (uint8_t)(a / n) : 0;
+        }
       }
-      uint8_t *o = out + ((size_t)by * bw + bx) * 4;
-      o[0] = a ? (uint8_t)(r / a) : 0; o[1] = a ? (uint8_t)(g / a) : 0; o[2] = a ? (uint8_t)(b / a) : 0;
-      o[3] = n ? (uint8_t)(a / n) : 0;
     }
   }
   *rgba = out;
-  *ow = bw;
-  *oh = bh;
+  *ow = w;
+  *oh = h;
   return 0;
 }
 
 int
-texture_preview(const char *path, uint8_t **rgba, uint32_t *w, uint32_t *h) {
+texture_preview(const char *path, uint32_t want, uint8_t **rgba, uint32_t *w, uint32_t *h) {
   size_t len;
   int compressed;
   uint8_t *d = texture_load(path, &len, &compressed);
   if(!d) return -1;
-  int rc = texture_preview_mem(d, len, rgba, w, h);
+  int rc = texture_preview_mem(d, len, want, rgba, w, h);
   free(d);
   return rc;
 }

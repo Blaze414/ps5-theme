@@ -10,7 +10,7 @@ endif
 .DEFAULT_GOAL := all
 
 TITLE_ID := THEM00001
-VERSION  := 2.01
+VERSION  := 2.05
 
 ELF    := ps5-theme.elf
 PLUGIN := ps5-theme.plugin
@@ -19,6 +19,9 @@ STOP   := ps5-theme-stop.elf
 # The sources and the page, shared with the host test rig (tests/host).
 include sources.mk
 SRCS   := $(CORE_SRCS) src/platform_ps5.c src/meta.c
+# Mbed TLS (sources.mk): only what https.c uses is linked from the library.
+MBEDTLS_LIB  := build-meta/libmbedtls.a
+MBEDTLS_OBJS := $(patsubst $(MBEDTLS_DIR)/library/%.c,build-meta/mbedtls/%.o,$(MBEDTLS_SRCS))
 # The description the ELF carries (src/meta.c), made from this file's version.
 META   := build-meta/ps5meta.json
 
@@ -31,10 +34,18 @@ all: $(PLUGIN) $(STOP)
 
 # http.c embeds $(WEB_EMBED) with .incbin, relative to this directory; meta.c embeds $(META) and the logo.
 # update.c embeds $(STOP), the stop tool of the same version, to put in place of older installed ones.
-$(ELF): $(SRCS) $(CORE_HDRS) $(WEB_EMBED) $(META) $(STOP)
-	$(CC) $(CFLAGS) -DSTOP_EMBED='"$(STOP)"' -o $@ $(SRCS) $(LDADD)
+$(ELF): $(SRCS) $(CORE_HDRS) $(WEB_EMBED) $(TLS_EMBED) $(META) $(STOP) $(MBEDTLS_LIB)
+	$(CC) $(CFLAGS) $(MBEDTLS_FLAGS) -DSTOP_EMBED='"$(STOP)"' -o $@ $(SRCS) $(MBEDTLS_LIB) $(LDADD)
 	python3 tools/payload_meta.py check $@ $(TITLE_ID) $(VERSION)
 	python3 tools/check_syscalls.py $@
+
+$(MBEDTLS_LIB): $(MBEDTLS_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+build-meta/mbedtls/%.o: $(MBEDTLS_DIR)/library/%.c src/tls_config.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -fno-omit-frame-pointer -Isrc $(MBEDTLS_FLAGS) -I$(MBEDTLS_DIR)/library -c -o $@ $<
 
 $(META): Makefile tools/payload_meta.py
 	mkdir -p $(dir $@)

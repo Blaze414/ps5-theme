@@ -66,7 +66,7 @@ music_path(const char *id, int slot, char *out, size_t size) {
 int
 preview_path(const char *id, const char *kind, char *out, size_t size) {
   const char *f = !strcmp(kind, "background") ? "preview.jpg" : !strcmp(kind, "picture") ? "picture.jpg"
-                : !strcmp(kind, "iconbg") ? "icon-backdrop.jpg" : !strcmp(kind, "home") ? "home.jpg" : NULL;
+                : !strcmp(kind, "iconbg") ? "icon-backdrop.jpg" : !strcmp(kind, "home") ? "home.jpg" : !strcmp(kind, "cc") ? "cc.jpg" : NULL;
   if(!f) return -1;
   snprintf(out, size, "%s/%s/%s", THEMES_DIR, id, f);
   return 0;
