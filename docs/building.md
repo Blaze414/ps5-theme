@@ -8,7 +8,8 @@ Building the plugin and the tools, and where everything is in the source. Part o
 
 Produces `build/ps5-theme.plugin`, `build/ps5-theme.elf` and
 `build/ps5-theme-stop.elf` in Docker, with
-[ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) v0.43 and LLVM 18
+[ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) at commit `dfcd88c`
+(after v0.50, for firmware 14.00 to 14.42), built from source, and LLVM 18
 on Ubuntu 24.04. The `.plugin` file is the ELF with etaHEN's plugin header:
 `etaHEN_PLUGIN`, the title ID `THEM00001` and the version
 (`tools/make_plugin.py`).
