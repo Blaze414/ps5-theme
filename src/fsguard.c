@@ -250,14 +250,15 @@ fs_guard_init(void) {
 
 
 /* The one write outside the plugin's own folders: replacing an installed copy
-   of ps5-theme in etaHEN's plugin folder or PS5 Payload Manager's payload
-   folders with a newer one, so the next start runs that too. Only an existing
-   regular file named .plugin or .elf directly in etaHEN's folder, or at most
+   of ps5-theme in etaHEN's plugin folder, OnionHEN's payloads folder or PS5
+   Payload Manager's payload folders with a newer one, so the next start runs that too. Only an existing
+   regular file named .plugin or .elf directly in etaHEN's or OnionHEN's folder, or at most
    two folders deep in Payload Manager's, reached without a link. The new copy
    is written beside it, checked by `check`, then renamed over it, so a
    cut-off write never leaves a broken copy; all in the folder that was opened
    and checked. The caller makes sure the file is an older ps5-theme build. */
-static const char *const payload_roots[] = { "/data/etaHEN/plugins", "/data/etahen/plugins", "/data/pldmgr/payloads" };
+static const char *const payload_roots[] = { "/data/etaHEN/plugins", "/data/etahen/plugins",
+                                            "/data/OnionHEN/payloads", "/data/pldmgr/payloads" };
 
 int
 fs_replace_payload(const char *path, const void *data, size_t len, int (*check)(const char *tmp)) {
@@ -316,7 +317,8 @@ fs_replace_payload(const char *path, const void *data, size_t len, int (*check)(
 }
 
 
-/* The Themes App's own files, for its updates (software.c): the one place written outside BASE_DIR and TILE_DIR.
+/* The Themes App's own files, for its updates (software.c): with its first install (fs_app_install), the one place
+   written outside BASE_DIR and TILE_DIR.
    Only APP_FOLDER, where the homebrew loaders install it, and in it only eboot.bin and files under assets/: never
    its sce_sys (the system reads the app's name, icon and version there) or sce_module. Reached as every other
    write is, from APP_HOME down, never through a link. */
@@ -403,6 +405,50 @@ fs_app_commit(const char *rel) {
   if(rc && errno == ENOENT && !fstatat(dir, leaf, &st, AT_SYMLINK_NOFOLLOW)) rc = 0;   /* (put in place already) */
   if(!rc) fsync(dir);
   close_keep(dir);
+  return rc;
+}
+
+/* Both folders are on /data, so the rename moves and never copies: ShadowMountPlus, which scans APP_HOME, never finds
+   half an app. Never through a link; a folder or file already at APP_FOLDER is never replaced. */
+int
+fs_app_install(void) {
+  static const char op[] = "install the app in";
+  struct stat st;
+  int base = open(BASE_DIR, DIR_FLAGS);
+  if(base < 0) return -1;
+  int fresh = openat(base, APP_NEW_LEAF, DIR_FLAGS);
+  if(fresh < 0) {
+    close_keep(base);
+    return is_link_errno(errno) ? refuse(op, APP_NEW_DIR, "it is a link") : -1;
+  }
+  int eboot = openat(fresh, "eboot.bin", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);   /* (written 0644, as every file is) */
+  int ok = eboot >= 0 && !fstat(eboot, &st) && S_ISREG(st.st_mode) && !fchmod(eboot, 0755);
+  if(eboot >= 0) close(eboot);
+  close(fresh);
+  if(!ok) {
+    close(base);
+    return refuse(op, APP_NEW_DIR, "no eboot.bin to run");
+  }
+  const char *home_leaf = strrchr(APP_HOME, '/') + 1;
+  char above[PATH_MAX];
+  snprintf(above, sizeof(above), "%.*s", (int)(home_leaf - 1 - APP_HOME), APP_HOME);
+  int up = open(above, O_RDONLY | O_DIRECTORY | O_CLOEXEC);   /* (/data, the system's own) */
+  int home = up < 0 ? -1 : make_dir(up, home_leaf);
+  int e = errno;
+  if(up >= 0) close(up);
+  if(home < 0) {
+    close(base);
+    return is_link_errno(e) ? refuse(op, APP_HOME, "it is a link") : (errno = e, -1);
+  }
+  int rc;
+  if(!fstatat(home, APP_TITLE_ID, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) {
+    rc = refuse(op, APP_FOLDER, "something is there already");
+  } else {
+    rc = written(renameat(base, APP_NEW_LEAF, home, APP_TITLE_ID));
+    if(!rc) fsync(home);
+  }
+  close_keep(home);
+  close_keep(base);
   return rc;
 }
 

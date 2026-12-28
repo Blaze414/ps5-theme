@@ -3,7 +3,7 @@
 
 # The plugin's C, all but the platform layer (src/platform_ps5.c on the console, tests/host/platform_linux.c on
 # the rig).
-CORE_SRCS := src/main.c src/status.c src/theme.c src/apply.c src/watch.c src/diag.c src/update.c src/running.c \
+CORE_SRCS := src/main.c src/status.c src/theme.c src/apply.c src/watch.c src/diag.c src/build.c src/handover.c src/installed.c src/update.c src/running.c \
              src/mounts.c src/shellui.c src/autostyle.c src/tile.c src/log.c src/crash.c src/fsguard.c src/prefs.c \
              src/policy.c src/verify.c src/svg.c src/png.c src/inflate.c src/rco.c src/font.c src/atrac9.c \
              src/texture.c src/zstd.c src/sha256.c src/https.c src/software.c \

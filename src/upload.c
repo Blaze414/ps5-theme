@@ -17,8 +17,11 @@
 #include "config.h"
 #include "fsguard.h"
 #include "http.h"
+#include "log.h"
 #include "status.h"
 #include "store.h"
+
+int upload_grace_s = 60;   /* (tests shorten it) */
 
 /* The temporary file an upload is received into: its own for each request, so two uploads of the same file at
    once never write into each other. It ends in ".part", which listings and checks skip. */
@@ -50,11 +53,15 @@ receive_upload(request_t *req, const char *part, uint32_t *crc_out, char crc_hex
   }
 
   long remaining = req->content_length;
+  /* A body must keep coming, at 32 KiB a second after a first minute: each read waits 15 s for as little as one
+     byte, so a sender trickling them would hold one of the WEB_WORKERS for days. */
+  long long deadline = mono_seconds() + upload_grace_s + remaining / (32 * 1024);
   size_t first = MIN(req->body_len, (size_t)remaining);
   uint32_t crc = crc32_update(0, req->body, first);
   int ok = send_all(out, req->body, first) == 0;
   remaining -= first;
   while(ok && remaining > 0) {
+    if(mono_seconds() > deadline) { ok = 0; break; }
     ssize_t n = read(req->fd, req->io, MIN((size_t)IO_CHUNK, (size_t)remaining));
     if(n < 0 && errno == EINTR) continue;
     if(n <= 0) { ok = 0; break; }

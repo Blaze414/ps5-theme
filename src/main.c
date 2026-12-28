@@ -13,12 +13,15 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "api.h"
 #include "apply.h"
 #include "autostyle.h"
+#include "build.h"
 #include "config.h"
 #include "crash.h"
 #include "diag.h"
 #include "fsguard.h"
+#include "handover.h"
 #include "http.h"
 #include "log.h"
 #include "platform.h"
@@ -35,21 +38,47 @@
 
 #define POLL_SECONDS     1
 #define UPDATE_CHECK_SECONDS 10
+static int update_while_running;   /* (tests only: PS5THEME_TEST_UPDATE_WHILE_RUNNING) */
 #define HANDOFF_ASK_SECONDS  30    /* for a newer copy this one started to ask to take over */
 
 #define TAKEOVER_ASK_SECONDS 10    /* for the running copy's web server to answer */
 #define STARTING_SECONDS     120   /* a copy younger than this that doesn't answer yet is starting, not stuck */
 #define WEB_STACK_SIZE   (1024 * 1024)
 
-static atomic_int tile_done;
+#define APP_RETRY_SECONDS (30 * 60)   /* between tries of the Themes App's first install (offline, say) */
 
+static atomic_int tile_done;
+static atomic_llong tile_since;   /* when the tile's registration began; 0 before, or when there is no tile */
+
+/* The Themes App's first install: 0 done (or not needed), 1 to try again later, -1 not this time. */
+static int
+first_app(void) {
+  char why[200];
+  int rc;
+  crumb(CRUMB_TILE, "installing Themes App");
+  while((rc = software_first_app(why, sizeof(why))) == 2) sleep(5);   /* (a look for updates under way) */
+  return rc;
+}
+
+/* The way in from the home screen: with ShadowMountPlus, the Themes App, installed once from GitHub; without it, or
+   until the app can be installed (offline, say), the Themes tile. */
 static void *
 tile_thread(void *arg) {
   (void)arg;
   crash_thread_init(CRUMB_TILE);
-  crumb(CRUMB_TILE, "registering the home-screen tile");
-  tile_install();
+  crumb(CRUMB_TILE, "looking for ShadowMountPlus");
+  int smp = tile_shadowmount(), rc = smp ? first_app() : -1;
+  if(rc) {
+    if(smp) log_msg("Themes App isn't installed: the Themes tile meanwhile");
+    atomic_store(&tile_since, mono_seconds());
+    crumb(CRUMB_TILE, "registering the home-screen tile");
+    tile_install();
+  }
   atomic_store(&tile_done, 1);
+  while(rc > 0) {
+    sleep(APP_RETRY_SECONDS);
+    rc = first_app();
+  }
   crumb(CRUMB_TILE, "done");
   crash_thread_exit(CRUMB_TILE);
   return NULL;
@@ -118,6 +147,16 @@ int starting_s = STARTING_SECONDS;
   if(windows) sscanf(windows, "%d,%d,%d,%d", &fast_s, &slow_s, &up_s, &left_s);
   if(fast_s > 0 && slow_s > 0) watch_set_windows(fast_s, slow_s);
   if(up_s >= 0) shellui_up_ms = up_s * 1000;
+  const char *home_ms = getenv("PS5THEME_TEST_HOME_STARTING_MS");   /* (the rig's home screen counts as starting this long) */
+  if(home_ms) shellui_starting_ms = atoi(home_ms);
+  const char *young = getenv("PS5THEME_TEST_BOOT_YOUNG_MS");   /* (how long after boot a home screen found at start counts as starting) */
+  if(young) shellui_boot_young_ms = atoi(young);
+  const char *grace = getenv("PS5THEME_TEST_UPLOAD_GRACE");   /* (seconds an upload gets before its speed counts) */
+  if(grace) upload_grace_s = atoi(grace);
+  const char *settle = getenv("PS5THEME_TEST_REST_SETTLE_MS");   /* (how long after a wake a newer copy is started) */
+  if(settle) shellui_rest_settle_ms = atoi(settle);
+  const char *again = getenv("PS5THEME_TEST_UPDATE_WHILE_RUNNING");
+  update_while_running = again && *again == '1';   /* (the rig's tests of updates) */
   if(left_s > 0) shellui_left_ms = left_s * 1000;
   const char *called_off = getenv("PS5THEME_TEST_CALLED_OFF_MS");   /* (and how long before a rest counts as called off) */
   if(called_off && atoi(called_off) > 0) shellui_called_off_ms = atoi(called_off);
@@ -146,7 +185,11 @@ int starting_s = STARTING_SECONDS;
               "exits", locked / 100, locked % 100, before);
       return 0;
     }
+    /* From an older version: this one is on trial until it has run for a while (update.c). */
+    int older = running >= 0 ? running : locked;
+    if(older != mine && update_trial_begins(older)) return 0;
     if(take_over(running)) {
+      update_trial_ends();
       log_err("the running copy did not hand over; this copy exits");
       notify("ps5-theme: the running copy did not hand over. Start ps5-theme-stop, then ps5-theme again.");
       return 1;
@@ -232,10 +275,11 @@ int starting_s = STARTING_SECONDS;
   else pthread_detach(styler);
   pthread_attr_destroy(&attr);
 
-  /* System app registration can block; keep it off the engine thread. */
+  /* System app registration can block; keep it off the engine thread. The Themes App's first install downloads over
+     TLS and unzips here: as much stack as the update worker has for the same (software.c). */
   pthread_t tile;
   pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 256 * 1024);
+  pthread_attr_setstacksize(&attr, 512 * 1024);
   if(pthread_create(&tile, &attr, tile_thread, NULL)) {
     log_err("could not start the tile installer");
   } else {
@@ -243,13 +287,12 @@ int starting_s = STARTING_SECONDS;
   }
   pthread_attr_destroy(&attr);
 
-  long long tile_started = mono_seconds();
   int tile_warned = 0;
   char ip[32];
   lan_address(ip, sizeof(ip));
   if(!pref_on("starts")) log_msg("ready (its notification is turned off in Settings)");
-  else if(ip[0]) toast("PS5 Themes is ready", "Open the Themes tile, or %s:%d on a phone or computer.", ip, WEB_PORT);
-  else toast("PS5 Themes is ready", "Open the Themes tile.");
+  else if(ip[0]) toast("PS5 Themes is ready", "Open Themes on the home screen, or %s:%d on a phone or computer.", ip, WEB_PORT);
+  else toast("PS5 Themes is ready", "Open Themes on the home screen.");
   crumb(CRUMB_MAIN, "idle");
 
   /* The guard's first look decides whether games' pictures may go into
@@ -257,8 +300,10 @@ int starting_s = STARTING_SECONDS;
   for(int i = 0; i < 20 && !shellui_looked(); i++) usleep(100 * 1000);
 
   long long last_update_check = -1000000;   /* (looked at once at start) */
+  int looked_for_update = 0;
   for(;;) {
-    if(handoff_due()) {
+    /* Not while the home screen closes: with no copy running, nothing would take ours out of it. */
+    if(!shellui_closing() && handoff_due()) {
       log_msg("handing over to the new copy; the theme stays as it is");
       log_sync();
       plat_exit(0);   /* the overlays stay; the lock is released with the process */
@@ -269,14 +314,21 @@ int starting_s = STARTING_SECONDS;
               "can crash the console)");
     } else if(stop_requested()) {
       int stuck, out = release_titles(&stuck);
-      log_msg("stopping on request: the theme stays; %d overlay(s) of games' and apps' pictures taken out until the next copy starts", out);
+      log_msg("stopping on request: the theme stays; %d overlay(s) of games' and apps' pictures taken out; they go back when the home screen next starts", out);
       if(stuck) log_err("%d overlay(s) of games' and apps' pictures are in use and stay", stuck);
+      update_trial_ends();
       log_sync();
       plat_exit(0);   /* (the stop tool, which asked, says so on the console) */
     }
-    if(mono_seconds() - last_update_check >= UPDATE_CHECK_SECONDS) {
+    /* A newer copy found in a payload folder is started at this copy's start, or once the console has woken from
+       rest mode; found at any other time, it is only told about: the console went down 2 s after a running copy
+       started its successor (2026-12-26). A copy started by hand still takes over. */
+    int rested = shellui_rest_over();
+    if(rested || mono_seconds() - last_update_check >= UPDATE_CHECK_SECONDS) {
+      int start = rested || !looked_for_update || update_while_running;
+      looked_for_update = 1;
       last_update_check = mono_seconds();
-      if(update_check()) {
+      if(update_check(start)) {
         /* The newer copy asks to take over as soon as it is up. Wait for
            that instead of starting an apply (at boot, putting the theme
            back) that it would then have to wait for. */
@@ -285,7 +337,8 @@ int starting_s = STARTING_SECONDS;
       }
     }
     /* Say so if the system is slow to register the tile; nothing else waits on it. */
-    if(!tile_warned && !atomic_load(&tile_done) && mono_seconds() - tile_started > 45) {
+    long long since = atomic_load(&tile_since);
+    if(!tile_warned && !atomic_load(&tile_done) && since && mono_seconds() - since > 45) {
       tile_warned = 1;
       log_err("tile: registration has not finished after 45 s");
       if(ip[0]) notify("ps5-theme: the Themes tile is slow to register. The manager works now at http://%s:%d", ip, WEB_PORT);

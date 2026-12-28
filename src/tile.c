@@ -10,6 +10,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 #include "tile.h"
@@ -28,6 +31,13 @@
 #define TILE_ICON    TILE_DIR "/sce_sys/icon0.png"
 
 static const char marker[] = "ps5-theme tile v1\n";
+
+/* ShadowMountPlus: the name its thread gives itself and finds its own copy by (its src/main.c), the folder of its
+   settings and log, and the port of its web API, on unless turned off in its settings. */
+#define SMP_NAME          "shadowmountplus.elf"
+#define SMP_FOLDER        "/data/shadowmount"
+#define SMP_API_PORT      10101
+#define SMP_WAIT_SECONDS  180
 
 static const char param[] =
   "{\"applicationCategoryType\":0,\"titleId\":\"" TITLE_ID "\","
@@ -57,6 +67,37 @@ equals_file(const char *path, const void *data, size_t len) {
   return equal;
 }
 
+
+/* Whether something listens on the console's own `port`. */
+static int
+port_answers(int port) {
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  if(s < 0) return 0;
+  struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  int ok = !connect(s, (struct sockaddr *)&a, sizeof(a));
+  close(s);
+  return ok;
+}
+
+int
+tile_shadowmount(void) {
+  struct stat st;
+  int installed = !stat(SMP_FOLDER, &st) && S_ISDIR(st.st_mode);
+  for(int waited = 0;; waited++) {
+    int named = plat_find_payload(SMP_NAME) > 0;
+    if(named || port_answers(SMP_API_PORT)) {
+      log_msg("ShadowMountPlus runs (found by its %s): Themes App is the way in from the home screen",
+              named ? "thread's name" : "web API's port");
+      return 1;
+    }
+    if(!installed || waited >= SMP_WAIT_SECONDS) break;
+    sleep(1);
+  }
+  log_msg(installed ? "ShadowMountPlus is installed but didn't start: the Themes tile is the way in from the home screen"
+                    : "no ShadowMountPlus: the Themes tile is the way in from the home screen");
+  return 0;
+}
 
 int
 tile_install(void) {

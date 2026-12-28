@@ -181,7 +181,7 @@ The page is laid out like the console's Settings (since 1.66): a list of the
 theme's parts on the left, the part you're changing on the right.
 
 - **The list:** **Name and picture** first, then the parts in groups: Home
-  screen (Background, Tiles, Games and apps), Music and sounds, Fonts,
+  screen (Background, Tiles, Games and apps, Control Center), Music and sounds, Fonts,
   colours and icons, and Advanced (textures, video, animations and other
   images, folded away until a theme uses one; **Show** opens them). Each
   part has a small picture of what the theme puts there (your background,
@@ -198,8 +198,8 @@ theme's parts on the left, the part you're changing on the right.
 - **On a phone** the list comes first; a part opens on its own, with **‹ All
   parts** to go back to the list.
 - **A part's head** says what it changes, how much the theme changes it, and
-  when it shows where that isn't straight away ("After rest mode", "Home row
-  after rest mode", "After a game's music"). **Reset all** puts back the
+  when it shows where that isn't straight away ("After rest mode", "After a
+  game's music"). **Reset all** puts back the
   console's own for the whole part, after asking.
 
 **Name and picture** holds the theme's settings:
@@ -239,8 +239,10 @@ theme's parts on the left, the part you're changing on the right.
   console lays over the background. The positions, sizes and text baselines
   match the captures to within a few pixels. What the theme changes is its
   own: icons, backgrounds, pictures, the font, and the Appearance artwork of
-  the Appearance theme you pick (those it has artwork for are marked ✦);
-  the rest is the console's own, read from it as the page runs. Select a
+  the Appearance theme you pick (those it has artwork for are marked "artwork");
+  the rest is the console's own, read from it as the page runs. A line under
+  the picture says which Appearance theme shows the theme's artwork in that
+  view, and where to choose it on the console (since 2.17). Select a
   tile with a click or **←** **→**; **Games** and **Media** switch rows. It
   opens on the tile the theme's card shows. The clock and the Control
   Center's card show the console's own time (its time zone, since 2.03), and
@@ -256,7 +258,7 @@ theme's parts on the left, the part you're changing on the right.
 
 ![The Preview: the theme's background, Appearance artwork, font and icons drawn on a home screen](screenshots/preview.png)
 
-![The Preview's Control Center: the PlayStation 2 look's top-right piece and bottom panel over the darker home screen, with a Recently created card holding a screenshot of it](screenshots/preview-control-center.png)
+![The Preview's Control Center: the theme's own icons along the bottom of the darker home screen, with a Recently created card holding a screenshot of it](screenshots/preview-control-center.png)
 
 The console's own icons are left out of these two pictures (they are
 Sony's); on your console the preview draws them.
@@ -459,6 +461,21 @@ come in a group per look.
 - **Textures:** other system DDS textures. Any image is encoded to the
   texture's exact format and size.
 
+### Control Center
+
+Its own part under Home screen: a drawing of the Control Center's icons, the
+icons themselves, and one bar for the picked icon (**Choose picture**, and
+**Use the console's** once it is yours). The drawing lights the picked icon,
+and shows a muted icon in its normal one's place. A blue dot marks the icons
+the theme changes. They are the same pictures as in **Interface icons**, so
+apply the theme and use rest mode to see them on the console. The bottom
+panel, the top-right corner and the colours are in **Appearance themes**;
+**Open** goes there.
+The ring on the picked icon in the drawing only marks your pick; it isn't how
+the console shows focus.
+
+![The Control Center part: the drawing of its icons, the twelve icons with a blue dot on the changed ones, and the bar for the picked icon](screenshots/manager-control-center.png)
+
 ### Interface icons
 
 The console draws many of its interface icons, buttons and symbols (search,
@@ -474,7 +491,7 @@ console's own SVG. **Reset** puts one picture back; with nothing typed, the
 box lists the pictures the theme changes.
 
 It also offers a test that shows which picture is where, one file at a
-time. **Number vector icons** (start with these, in
+time. **Number icons** (start with these, in
 `Sce.PlayStation.PUI_UI3.rco`) or **Number all** turns each picture of that
 file into its own number on a pink square, drawn in exactly the format of
 the console's own picture. Apply the theme, then put the console in rest mode
@@ -489,13 +506,14 @@ Notifications, Game Base, Music, Downloads, Sound, Mic, Accessories and Power
 (`iconid_home`, `iconid_switcher`, `iconid_notification`,
 `iconid_game_base`, `iconid_music`, `iconid_download`,
 `iconid_sound_speaking`, `iconid_mic`, `iconid_game_controller_1`,
-`iconid_power`). Nothing is drawn beside the **Games** and **Media** tabs.
+`iconid_power`). Muted, they show `iconid_mic_mute_status` and
+`iconid_sound_mute_status`. Nothing is drawn beside the **Games** and **Media** tabs.
 
 **Corner shapes:** at the end of the section, **Corner shapes** lists how
 round the interface's corners are, as the shape list in
 `Sce.PlayStation.PUI_UI3.rco` gives them: buttons, switches, slider handles,
 tooltips, menus, tags and so on, in pixels at 1080p, and at the end an
-**Overall multiplier** (`borderRadiusRatio`). Change any number and
+**All corners** (`borderRadiusRatio`). Change any number and
 press **Use these shapes**; **Console's shapes** puts them back. Numbering
 the file's pictures keeps your shapes. The plugin accepts the list only with
 the console's own names, in the same order, each a plain number from 0 to
@@ -790,7 +808,10 @@ way of making themes.
 What the console says, and when. Each is on until you turn it off:
 
 - **When PS5 Themes starts, stops or updates:** "PS5 Themes is ready", with the
-  address to open on a phone or computer.
+  address to open on a phone or computer, and "PS5 Themes update ready" when
+  a newer version is waiting for rest mode. If a new version didn't get
+  through its first minutes, it says that the older one stays, whatever
+  this is set to.
 - **Tips after applying:** the second line of "Theme applied", such as
   "Put the console in rest mode to see its new game and app icons and font."
   (one notification since 1.88, rather than one per thing to do).
@@ -922,6 +943,11 @@ The plugin's version, the console's firmware, the manager's address, the room
 left for themes, the theme applied and who can open the manager: what a
 report about a problem needs.
 
+Below them, **Check for updates automatically** (on until you turn it off):
+whether the plugin asks GitHub for a newer release by itself, and whether it
+may download the Themes App the first time (since 2.07). It is the same switch
+as the app's own.
+
 ## Messages
 
 Messages appear at the bottom right, above the save bar when it shows. One saying something went wrong stays until
@@ -936,7 +962,7 @@ The plugin keeps 1 GB of the console's storage free for the console's own
 saves and records (since 1.66). A file that would eat into that isn't sent:
 "The console's storage is nearly full: free some space, then try again". The
 same goes for Mix and match and for applying a theme, whose folder copies are
-refused and logged in **Activity** as "storage nearly full".
+refused and logged in **Settings, Log** as "storage nearly full".
 
 ## On a phone, and on the console
 
@@ -958,4 +984,6 @@ themes.
 
 The tile is a small home-screen app whose only content is a link that opens
 `http://127.0.0.1:8095` in the console's browser. It is registered once and
-kept across restarts.
+kept across restarts. Since 2.07, where ShadowMountPlus runs, the plugin
+installs the Themes App instead, and makes the tile only while the app isn't
+there (see [The app's first install](how-it-works.md#the-apps-first-install)).

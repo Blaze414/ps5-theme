@@ -30,7 +30,7 @@ sections the console never loads, so they take no memory.
 - `.ps5meta.json`: UTF-8 JSON, schema 1: `id` (`ps5-theme`), `name` (PS5
   Themes), `version`, `title_id`, `author` (Blaze414), `description`,
   `homepage`, `license` (GPL-3.0-or-later) and `icon` (the section below).
-- `.ps5meta.icon`: the logo, the Themes tile's 512 × 512 PNG.
+- `.ps5meta.icon`: the logo, the Themes App's icon as a 512 × 512 PNG (also the Themes tile's).
 
 `tools/payload_meta.py` writes the JSON from the Makefile's version as the
 plugin builds (`src/meta.c` places both), and the build checks the finished
@@ -94,6 +94,8 @@ every pull request:
   three files and their SHA-256 sums attached to the run;
 - two more builds from nothing, which must be byte for byte the same (see
   [Reproducible builds](#reproducible-builds));
+- the Themes App's checks (`app/build.sh check`, see
+  [Testing](testing.md)); the app itself is not built there;
 - `tools/check_repo.py`: every local link and heading link in the README and
   the docs resolves, and the version is the same in the Makefile, the
   plugin, the README and the tests.
@@ -147,7 +149,8 @@ screens on the computer.
 A release carries five files: the plugin's three, the app's update
 (`PS5ThemesApp-<version>.zip`, which the updater looks for) and the app's
 first install (`Themes-App-<version>-install.zip`, the whole `PPSA97103`
-folder). `tools/verify-release.sh` rebuilds the plugin's three; the app's
+folder, which the plugin installs by itself where ShadowMountPlus runs).
+Both app zips' names are what the plugin looks for: keep them. `tools/verify-release.sh` rebuilds the plugin's three; the app's
 folder rebuilds the same too, but its zip files record the files' times.
 
 ## Project layout
@@ -170,7 +173,10 @@ folder rebuilds the same too, but its zip files record the files' times.
 | `src/api_*.c`, `src/api.h` | The API's answers, one file per area: themes, files, parts, icon style, mix, the console's files, diagnostics, the plugin |
 | `src/store.c` | Themes' folders as the manager changes them, and the copy Discard puts back |
 | `src/upload.c` | Uploads: received, checked, placed into a theme |
-| `src/update.c` | One running copy at a time, finding a newer plugin file and handing over to it |
+| `src/build.c` | What a file of ps5-theme is: its version, and whether it matches its seal |
+| `src/handover.c` | One running copy at a time, and handing over to the next through the ELF loader |
+| `src/installed.c` | The copies (and stop tools) the console starts, brought up to date |
+| `src/update.c` | Updating: which newer copy to take, its trial, and when it is trusted |
 | `src/software.c`, `src/https.c`, `src/tls_config.h` | Updates from the newest GitHub release: the release read and checked, downloads over Mbed TLS, the app's files put in place |
 | `src/running.c` | Finding the running copy, and asking it over its own web port (shared with the stop tool) |
 | `src/autostyle.c` | The icon styler: games installed later styled in the theme's icon style |
@@ -198,13 +204,14 @@ folder rebuilds the same too, but its zip files record the files' times.
 | `tools/assetwatch/` | `ps5-assetwatch.elf`: for two minutes, logs the files the home screen and the web renderer map and unmap, read-only, to find where something on screen is loaded from |
 | `tools/docshots.mjs` | The manager's screenshots in `docs/screenshots/`, taken from a console's manager in a headless Chromium, read-only (every request that would change something is refused), with the console's own pictures, games' icons and the system tiles' styled icons (made from the console's own) shown as stand-ins |
 | `tools/payload_meta.py` | The ELF's description, its check, and the PS5 Payload Manager repository files |
+| `tools/seal.py` | Writes the SHA-256 of the whole program into it, or checks it (`check`) |
 | `tools/check_syscalls.py` | Fails the build if anything calls one of the SDK's system call functions that hide a failure |
 | `tools/check_includes.py` | Checks each C file includes the headers it uses and no others, and that every declared function exists |
 | `tools/bundle_page.py` | Joins the manager's style sheets and scripts into one page |
 | `tools/verify-release.sh` | Rebuilds a release from its tag and compares it with the published files (see [Reproducible builds](#reproducible-builds)) |
 | `tools/` | Table generator, icon generator, plugin packer, repository checks (`check_repo.py`) |
 | `app/` | The Themes App (see [its README](../app/README.md)): `src/screen/` its pages, `src/themes/` what talks to the plugin, `tests/` its checks, `host/` its screens on the computer |
-| `.github/workflows/ci.yml` | The tests, the codec checks, the fuzzing, the build, the reproducible build and the repository checks on every push |
+| `.github/workflows/ci.yml` | The tests, the codec checks, the fuzzing, the build, the reproducible build, the app's checks and the repository checks on every push |
 | `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` | The forms for bug reports and hardware test reports, and the checklist for a pull request |
 | `CONTRIBUTING.md`, `docs/architecture.md`, `docs/decisions.md` | For contributors: the rules, the map of the code, and the reasons behind it |
 | `tests/host/` | End-to-end tests and the fake console (`rco_fixture.py` builds resource files) |

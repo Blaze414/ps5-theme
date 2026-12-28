@@ -5,7 +5,7 @@
    On a phone the list comes first and a part opens on its own. */
 
 const ASPECT_GROUPS = [
-  { id: "home", title: "Home screen", ids: ["background", "tiles", "titles"] },
+  { id: "home", title: "Home screen", ids: ["background", "tiles", "titles", "control-center"] },
   { id: "sound", title: "Music and sounds", ids: ["music", "sounds"] },
   { id: "look", title: "Fonts, colours and icons", ids: ["fonts", "appearance", "interface", "icons"] },
   { id: "advanced", title: "Advanced", ids: ["textures", "video", "animations", "images"], advanced: true },
@@ -22,6 +22,7 @@ const GLYPHS = {
   sounds: `<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 010 6M18 6.5a7.5 7.5 0 010 11"/>`,
   fonts: `<path d="M4 19l5-14h1l5 14M6 14h7"/><path d="M20 19v-4.5a2.5 2.5 0 00-5 0M15 16.5c0 1.4 1.1 2.5 2.5 2.5S20 17.9 20 16.5"/>`,
   appearance: `<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 000 17z" fill="currentColor" stroke="none" opacity=".35"/>`,
+  "control-center": `<rect x="3" y="13" width="18" height="7" rx="2"/><circle cx="7.5" cy="16.5" r="1"/><circle cx="12" cy="16.5" r="1"/><circle cx="16.5" cy="16.5" r="1"/><path d="M8 8.5l4-4 4 4"/>`,
   interface: `<circle cx="7.5" cy="7.5" r="3.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><path d="M4 20l3.5-6 3.5 6zM13 16.5h7M16.5 13v7"/>`,
   icons: `<path d="M12 3.8l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 16.2l-4.8 2.5.9-5.4-3.9-3.8 5.4-.8z"/>`,
   textures: `<path d="M12 4l8.5 4.5L12 13 3.5 8.5z"/><path d="M3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5"/>`,
@@ -36,7 +37,7 @@ const glyph = id => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" str
 const PART_ICONS = {
   theme: "iconid_edit", background: "iconid_photo", tiles: "iconid_app_all_apps", titles: "iconid_games_and_apps",
   music: "iconid_music", sounds: "iconid_sound", fonts: "iconid_text_format_clear", appearance: "iconid_ps_shapes",
-  interface: "iconid_customize_menu", icons: "iconid_grid", textures: "iconid_image_and_video",
+  "control-center": "iconid_control_center", interface: "iconid_customize_menu", icons: "iconid_grid", textures: "iconid_image_and_video",
   video: "iconid_screen_and_video", animations: "iconid_av_transition_effect", images: "iconid_app_media_gallery",
 };
 const partIcon = id => PART_ICONS[id]
@@ -63,6 +64,10 @@ function sectionStatus(id) {
   if (asp.mode === "music") {
     if (!t.music && !state.files.has(HOME_MUSIC)) return "Console's own";
     return isPlaylist(t) ? `${plural(themeTracks(t).length, "song")}, ${fmtTime(playlistSeconds(t))}` : t.music ? fmtTime(t.music) : "Changed";
+  }
+  if (asp.mode === "cc") {
+    const c = ccChanged();
+    return c && c.size ? `${c.size} changed` : "Console's own";
   }
   if (!aspectAssets(asp).length) return "None on this firmware";
   const n = aspectReplaced(asp);
@@ -120,7 +125,7 @@ function syncNav(id) {
   el.replaceWith(now);
   if (had) now.focus({ preventScroll: true });   /* a controller's place in the list stays where it was */
 }
-const wideEditor = () => matchMedia("(min-width: 900px)").matches;
+const wideEditor = () => matchMedia("(min-width: 56.25rem)").matches;
 
 /* The part shown beside the list: the theme's name and picture, or one section, with the way to the parts before and
    after it. `focus`: move to its title, after choosing it. */
@@ -136,7 +141,7 @@ function showPane(focus = true) {
   }
   const t = themeById(state.editId);
   pane.innerHTML = `
-    <a class="back list-back" href="${sectionHref("")}">All parts</a>
+    <a class="back list-back" href="${sectionHref("")}">${esc(t.name)}</a>
     ${id === "theme" ? themePaneHtml(t) : `<section class="aspect" id="aspect-${id}"></section>`}
     <nav class="steps" id="steps" aria-label="Previous and next part">${stepsHtml(id)}</nav>`;
   if (id !== "theme") renderAspect(aspectById(id)); else setTimeout(optionsShow);

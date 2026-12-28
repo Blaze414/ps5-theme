@@ -26,13 +26,20 @@ int      restart_hold(const char *on);         /* the home screen is restarting:
 int      closing_held(const char *on);         /* the system is closing the home screen: its /user views, /mnt/rnps held */
 int      shellui_box_unwatched(const char *on);/* a home screen sandbox other than the watched one's */
 int      shellui_found(void);                  /* its process has been found at least once */
+int  shellui_young(void);         /* the watched home screen was there before this copy, soon after boot */
+int  shellui_starting(void);      /* the watched home screen is just starting */
 int      shellui_looked(void);                 /* the guard's first look is done */
 int      shellui_hunting(void);                /* it exited moments ago: the next one is looked for often */
 int      shellui_records_stale(void);          /* overlays were taken out: tidy the records (once) */
 int      shellui_replan_due(void);             /* a new home screen: cover its views now (once) */
 int      shellui_replan_pending(void);
+int      shellui_closing(void);                /* rest mode, a restart or turning off began: until the next home screen */
+int      shellui_rest_over(void);              /* the console woke from rest mode and has settled (once per rest) */
 unsigned shellui_up_exits(void);               /* home screens that closed after being up (rest mode, not a crash) */
 extern int shellui_up_ms;                      /* how long counts as up (tests shorten it) */
+extern int shellui_starting_ms;
+extern int shellui_boot_young_ms;
+extern int shellui_rest_settle_ms;             /* how long after the wake that is (tests shorten it) */
 extern int shellui_left_ms;                    /* when what closed with it is looked at, after (tests shorten it) */
 extern int shellui_called_off_ms;              /* the closing flag clear this long: rest called off (tests shorten it) */
 

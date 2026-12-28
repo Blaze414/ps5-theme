@@ -452,7 +452,7 @@ async function styleIcons(onlyNew, note = null) {
     /* the plugin carries on from here for games installed later */
     try { await keepStyleTemplate(iconStyle()); await loadPluginStyled(); }
     catch (e) { toast(`The style for games installed later could not be kept: ${e.message}`, "err"); }
-    p.done(`${plural(done - failed, "icon")} styled${failed ? `, ${failed} could not be` : ""}${styleStop ? ` (stopped; ${plural(targets.length - done, "icon")} left as ${targets.length - done === 1 ? "it was" : "they were"})` : ""}. ${note || "Apply the theme to see them: the Game Library at once, the home row after rest mode."}`, failed ? "" : "ok");
+    p.done(`${plural(done - failed, "icon")} styled${failed ? `, ${failed} could not be` : ""}${styleStop ? ` (stopped; ${plural(targets.length - done, "icon")} left as ${targets.length - done === 1 ? "it was" : "they were"})` : ""}. ${note || "Apply the theme, then put the console in rest mode and wake it to see them."}`, failed ? "" : "ok");
     stamp = Date.now();
     await refreshStatus();
     renderAspect(aspectById("titles"));

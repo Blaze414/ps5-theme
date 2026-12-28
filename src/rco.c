@@ -487,13 +487,13 @@ done_s:
    its own. */
 
 #define ICON_INDEX_MAX (8u << 20)
-#define ICON_MAX_BYTES (256u << 10)
+#define ICON_MAX_BYTES (1u << 20)   /* a theme's own, a picture inside the console's SVG, can be large */
 #define ICON_ID_MAX    64
 
 typedef struct { char id[ICON_ID_MAX]; uint32_t off, size; } icon_ent_t;
 
-static struct {
-  pthread_mutex_t lock;
+/* Two files are kept indexed: the console's own, and the theme's being shown, asked for in turn by one page. */
+typedef struct {
   char path[PATH_MAX];
   dev_t dev;
   ino_t ino;
@@ -502,7 +502,10 @@ static struct {
   uint32_t data_off;     /* where the file table starts */
   icon_ent_t *ents;
   int n;
-} icons = { .lock = PTHREAD_MUTEX_INITIALIZER };
+} icon_index_t;
+static pthread_mutex_t icons_lock = PTHREAD_MUTEX_INITIALIZER;
+static icon_index_t icon_files[2];
+static int icons_last;
 
 
 static int
@@ -516,9 +519,9 @@ read_at(int fd, void *buf, size_t len, off_t at) {
 }
 
 
-/* The icons of the file at `path`, into `icons` (its lock held). */
+/* The icons of the file at `path`, into `x` (the lock held). */
 static int
-icons_index(const char *path, const struct stat *st) {
+icons_index(icon_index_t *x, const char *path, const struct stat *st) {
   uint8_t head[RCO_HEADER];
   rco_t r;
   int fd = open(path, O_RDONLY);
@@ -567,15 +570,15 @@ icons_index(const char *path, const struct stat *st) {
     }
     at += 28 + 16 * (size_t)nattr;
   }
-  free(icons.ents);
-  icons.ents = ents;
-  icons.n = n;
-  icons.data_off = r.off[T_FILE];
-  snprintf(icons.path, sizeof(icons.path), "%s", path);
-  icons.dev = st->st_dev;
-  icons.ino = st->st_ino;
-  icons.size = st->st_size;
-  icons.mtime = st->st_mtime;
+  free(x->ents);
+  x->ents = ents;
+  x->n = n;
+  x->data_off = r.off[T_FILE];
+  snprintf(x->path, sizeof(x->path), "%s", path);
+  x->dev = st->st_dev;
+  x->ino = st->st_ino;
+  x->size = st->st_size;
+  x->mtime = st->st_mtime;
   free(r.b);
   close(fd);
   return 0;
@@ -594,19 +597,22 @@ rco_icon(const char *path, const char *id, uint8_t **out, size_t *len) {
   *out = NULL;
   *len = 0;
   if(stat(path, &st) || !S_ISREG(st.st_mode)) return -1;
-  pthread_mutex_lock(&icons.lock);
-  int fresh = !strcmp(icons.path, path) && icons.dev == st.st_dev && icons.ino == st.st_ino &&
-              icons.size == st.st_size && icons.mtime == st.st_mtime;
-  if(fresh || !icons_index(path, &st)) {
-    for(int i = 0; i < icons.n; i++) {
-      if(strcmp(icons.ents[i].id, id)) continue;
-      off = icons.ents[i].off;
-      size = icons.ents[i].size;
-      data_off = icons.data_off;
+  pthread_mutex_lock(&icons_lock);
+  int at = !strcmp(icon_files[0].path, path) ? 0 : !strcmp(icon_files[1].path, path) ? 1 : !icons_last;
+  icon_index_t *x = &icon_files[at];
+  int fresh = !strcmp(x->path, path) && x->dev == st.st_dev && x->ino == st.st_ino &&
+              x->size == st.st_size && x->mtime == st.st_mtime;
+  if(fresh || !icons_index(x, path, &st)) {
+    icons_last = at;
+    for(int i = 0; i < x->n; i++) {
+      if(strcmp(x->ents[i].id, id)) continue;
+      off = x->ents[i].off;
+      size = x->ents[i].size;
+      data_off = x->data_off;
       break;
     }
   }
-  pthread_mutex_unlock(&icons.lock);
+  pthread_mutex_unlock(&icons_lock);
   if(!size) return -1;
   int fd = open(path, O_RDONLY);
   uint8_t *d = fd < 0 ? NULL : malloc(size);

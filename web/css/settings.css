@@ -6,7 +6,7 @@ body.gated .gear, body.gated .now { visibility: hidden; }
 .gate input { width: 9.5em; font-size: 1.5rem; letter-spacing: .12em; text-align: center; font-variant-numeric: tabular-nums; }
 /* Settings: the categories in a list, the chosen one beside it (on a phone, one after the other), as on the console. */
 .settings { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); padding: 8px 0 40px; }
-@media (min-width: 900px) { .settings { grid-template-columns: 300px minmax(0, 1fr); gap: 48px; } }
+@media (min-width: 56.25rem) { .settings { grid-template-columns: 18.75rem minmax(0, 1fr); gap: 48px; } }
 .settings h1 { margin: 0 0 16px; }
 .settings-list { display: grid; gap: 4px; }
 .settings-list a { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: var(--radius); text-decoration: none;
@@ -24,7 +24,7 @@ body.gated .gear, body.gated .now { visibility: hidden; }
 .pane-head h2 { margin: 0; font-size: 1.5rem; font-weight: 500; }
 .pane-head .spacer { flex: 1; }
 .pane-sub { margin: 32px 0 10px; font-size: 1.0625rem; font-weight: 500; }   /* the same as a part's .sub-head */
-@media (max-width: 899px) {
+@media (max-width: 56.1875rem) {
   .settings.has-part .settings-side { display: none; }
   .settings:not(.has-part) .settings-pane { display: none; }
   .settings-pane .back { display: inline-block; margin-bottom: 8px; color: var(--muted); text-decoration: none; padding: 6px 10px 6px 0; }
@@ -45,7 +45,7 @@ body.gated .gear, body.gated .now { visibility: hidden; }
 .choice[aria-checked="true"]:focus-visible .radio { box-shadow: none; }
 .settings-pane .row-item .dir { white-space: normal; }
 /* On a phone, the list alone until one is chosen: nothing in it looks chosen before then. */
-@media (max-width: 899px) { .settings:not(.has-part) .settings-list a[aria-current="page"] { background: none; } }
+@media (max-width: 56.1875rem) { .settings:not(.has-part) .settings-list a[aria-current="page"] { background: none; } }
 /* An on/off setting: a switch at the end of its row. */
 .choice .switch { margin-left: auto; flex: none; width: 46px; height: 28px; border-radius: 999px; background: var(--surface-strong);
   box-shadow: inset 0 0 0 2px var(--faint); position: relative; transition: background .15s; }

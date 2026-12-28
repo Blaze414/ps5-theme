@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #include "api.h"
@@ -181,6 +182,13 @@ api_status(request_t *req) {
   console_look(look, sizeof(look));
   SB_LIT(&sb, ",\"look\":");
   sb_json_str(&sb, look);
+  /* What the plugin itself has cost since it started: processor time, and the most memory it has held. */
+  struct rusage used;
+  if(!getrusage(RUSAGE_SELF, &used)) {
+    sb_printf(&sb, ",\"cpu_ms\":%lld,\"mem_peak_kb\":%lld",
+              (long long)(used.ru_utime.tv_sec + used.ru_stime.tv_sec) * 1000 +
+              (long long)(used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1000, (long long)used.ru_maxrss);
+  }
   SB_LIT(&sb, ",\"active\":");
   sb_json_str(&sb, active);
   SB_LIT(&sb, ",\"applied\":");

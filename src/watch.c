@@ -32,7 +32,6 @@
 #include "apply_internal.h"
 #include "config.h"
 #include "crash.h"
-#include "diag.h"
 #include "log.h"
 #include "mounts.h"
 #include "platform.h"
@@ -277,7 +276,6 @@ watch_views(int reset) {
   if(settling) last_count = -1;   /* a view still being built: looked at again on the next round */
   if(added) {
     log_msg("theme %s: %d new view(s) covered", live_theme_name(), added);
-    dump_mount_table();
     /* Look once more on the next round rather than taking the count now: our own
        mounts changed it, but so may a view the system made while these were being
        covered (a sandbox's views come one after another), which taking the count

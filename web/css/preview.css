@@ -2,7 +2,7 @@
    stage is a container, so the outlines over it size in cqh/cqw and scale with it. */
 .pv-overlay { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center; padding: 24px;
   background: rgba(4, 7, 14, .74); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); animation: in .2s var(--ease); }
-.pv-dialog { width: min(1100px, 94vw); max-height: 92vh; display: flex; flex-direction: column; gap: 14px; }
+.pv-dialog { width: min(1100px, 100%); max-height: 92vh; display: flex; flex-direction: column; gap: 14px; }
 .pv-bar { display: flex; align-items: center; gap: 10px; }
 .pv-bar h2 { font-size: 1.125rem; font-weight: 500; margin: 0; }
 .pv-bar .spacer { flex: 1; }
@@ -13,6 +13,7 @@
 .pv-stage canvas.hs { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; }
 .ap-preview .pv-stage canvas.hs, .pv-stage canvas.hs.cc { cursor: default; }
 .pv-note { color: var(--muted); font-size: .85rem; margin: 0; }
+.pv-hint { color: var(--text); }
 .pv-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pv-tabs { display: flex; gap: 6px; }
 .pv-looklbl { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .85rem; }

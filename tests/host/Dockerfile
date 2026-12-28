@@ -28,9 +28,9 @@ COPY web/ web/
 COPY assets/ assets/
 COPY tests/host/ tests/host/
 COPY tools/stop/ tools/stop/
-COPY tools/bundle_page.py tools/
+COPY tools/bundle_page.py tools/seal.py tools/
 COPY sources.mk ./
-RUN make -f tests/host/Makefile
+RUN make -j"$(nproc)" -f tests/host/Makefile
 
 CMD ["python3", "-u", "tests/host/test_e2e.py"]
 

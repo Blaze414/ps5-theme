@@ -265,7 +265,12 @@ function ccScreenDraw(ctx, m) {
       hsFace(ctx, m.home.avatar, x, r.y, r.face);
       return;
     }
-    ctx.globalAlpha = r.alpha;
+    /* one picked (the editor's drawing): full and ringed, to mark it; the console's own look for that isn't measured */
+    ctx.globalAlpha = m.sel === i ? 1 : r.alpha;
+    if (m.sel === i) {
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, r.y, r.size * 0.95, 0, 2 * Math.PI); ctx.stroke();
+    }
     if (!icon.img) return;
     ctx.drawImage(icon.img, x - r.size / 2, r.y - r.size / 2, r.size, r.size);
     if (icon.dot) {

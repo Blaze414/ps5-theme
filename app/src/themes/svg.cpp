@@ -415,6 +415,35 @@ void cover(const Outline &outline, bool even_odd, int size, float scale, float d
 
 } // namespace
 
+std::optional<std::string> embedded_png(std::string_view text)
+{
+    constexpr std::string_view mark = "data:image/png;base64,";
+    const std::size_t at = text.find(mark);
+    if (at == std::string_view::npos)
+        return std::nullopt;
+    std::string out;
+    std::uint32_t bits = 0;
+    int held = 0;
+    for (std::size_t i = at + mark.size(); i < text.size(); ++i)
+    {
+        const char c = text[i];
+        if (c == '"' || c == '\'' || c == '=')
+            return out.size() > 8 && out.compare(0, 4, "\x89PNG") == 0 ? std::optional(out) : std::nullopt;
+        const int v = c >= 'A' && c <= 'Z'   ? c - 'A'
+                      : c >= 'a' && c <= 'z' ? c - 'a' + 26
+                      : c >= '0' && c <= '9' ? c - '0' + 52
+                      : c == '+'             ? 62
+                      : c == '/'             ? 63
+                                             : -1;
+        if (v < 0)
+            return std::nullopt;
+        bits = bits << 6 | static_cast<std::uint32_t>(v);
+        if ((held += 6) >= 8)
+            out.push_back(static_cast<char>(bits >> (held -= 8) & 0xff));
+    }
+    return std::nullopt; // cut off
+}
+
 std::optional<Image> rasterize(std::string_view text, int size)
 {
     if (size < 1 || size > 1024)

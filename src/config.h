@@ -2,7 +2,7 @@
 #ifndef PS5_THEME_CONFIG_H
 #define PS5_THEME_CONFIG_H
 
-#define PLUGIN_VERSION "2.06"
+#define PLUGIN_VERSION "2.17"
 #define TITLE_ID       "THEM00001"
 #define WEB_PORT       8095
 
@@ -14,6 +14,8 @@
 #define STOCK_DIR     BASE_DIR "/stock"
 #define SNAP_DIR      BASE_DIR "/snapshots"
 #define UPDATE_DIR    BASE_DIR "/update"      /* drop a newer ps5-theme.elf or .plugin here */
+#define VERSIONS_DIR  BASE_DIR "/versions"    /* the build being updated to, or running, by its digest (update.c) */
+#define UPDATE_TRIAL  BASE_DIR "/update-trial"   /* the update that hasn't proved itself yet */
 #define LOG_DIR       BASE_DIR "/logs"
 #define INCOMING_DIR  BASE_DIR "/incoming"    /* uploads being received (upload.c) */
 #define LOG_FILE      LOG_DIR "/log.txt"
@@ -33,6 +35,9 @@
 #define APP_FOLDER      APP_HOME "/" APP_TITLE_ID
 #define SOFTWARE_FILE   BASE_DIR "/software"     /* when it last looked for an update */
 #define APP_JOURNAL     BASE_DIR "/app-update"   /* an update of the app being put in place */
+#define APP_NEW_LEAF    "app-new"
+#define APP_NEW_DIR     BASE_DIR "/" APP_NEW_LEAF   /* the app's first install, written here, then moved whole */
+#define APP_ONCE_FILE   BASE_DIR "/app-installed"   /* the app was installed once, or found there: never again */
 
 /* Installed games' and apps' metadata, one folder per title: their icons and
    other pictures may be themed (only pictures: the rest is the system's).

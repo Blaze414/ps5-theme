@@ -58,8 +58,10 @@ enforced, not assumed. Every write the plugin makes goes through
 `src/fsguard.c`:
 
 - A write is allowed only when the path is inside `/data/ps5-theme/` or the
-  tile's `/user/app/THEM00001/`. The one exception (since 2.03) is the Themes
-  App's own update: only `/data/homebrew/PPSA97103/`, and in it only
+  tile's `/user/app/THEM00001/`. The exceptions are the Themes App's first
+  install (since 2.07: its whole folder, moved in by one rename while nothing
+  is there; see [The app's first install](#the-apps-first-install)) and its
+  own update (since 2.03): only `/data/homebrew/PPSA97103/`, and in it only
   `eboot.bin` and files under `assets/`, never its `sce_sys` or `sce_module`
   (see [Updates from GitHub](#updates-from-github)).
 - **It is made in the folder that was checked** (since 1.88). The folder a
@@ -356,6 +358,11 @@ The home screen's asset folder is 169 MB on 13.42.
   copy was last found the same, and reads the files only when one of them
   changed (since 1.78: 1.77 read every file of every game's folder both
   ways at every apply, 30 of an apply's 36 seconds on the console).
+- **A system folder's copy follows it too** (since 2.16): HENs keep files of
+  their own there, such as OnionHEN's logo. While none of our overlays covers
+  the folder, as after a restart, files added, removed, of another size or
+  dated after their copy are compared, and only those that changed are
+  copied again.
 - **Every apply** builds its stage folder by hard-linking that copy's files,
   and your theme's files too, which takes no time and no space. Theme and
   stock files are only ever replaced, never edited in place, so neither can
@@ -412,8 +419,21 @@ anything doesn't match, it applies the theme again as usual.
 Only one copy of the plugin runs at a time: each copy holds a lock file for
 as long as it runs, and the kernel releases it when the process ends.
 
-- Every 10 seconds the running copy looks in etaHEN's plugin folders,
-  `/data/ps5-theme/update/` and PS5 Payload Manager's payload folders
+- A newer copy is started when the plugin itself starts, or after rest mode:
+  once the console has been awake for 20 seconds. That is told by the
+  system's own power state, not by the new home screen, which starts about 15
+  seconds before the console sleeps. Where the state can't be read, only a
+  restart finishes the update. Found at any other time (it looks every 10 seconds), it is only
+  announced, once: "PS5 Themes update ready. Put the console in rest mode, or
+  restart it, to finish updating" (since 2.13; until 2.09 it was started at once, and from
+  2.10 to 2.12 only at the plugin's start, see
+  [Decisions](decisions.md#updating-by-hand-over)). A home screen that
+  crashed, or a rest called off, doesn't count as rest mode. If the ELF
+  loader doesn't answer after the wake, a notification says to restart the
+  console instead.
+- It looks in etaHEN's plugin folders,
+  `/data/ps5-theme/update/`, OnionHEN's `/data/OnionHEN/payloads/` (since
+  2.08) and PS5 Payload Manager's payload folders
   (`/data/pldmgr/payloads/` and the folders up to two levels down, such as
   `local/<name>/`, where newer versions of Payload Manager keep imported
   payloads; symlinked folders aren't followed) for a newer copy of itself: a
@@ -429,6 +449,26 @@ as long as it runs, and the kernel releases it when the process ends.
   then, remember it by size and date as no ps5-theme at all, and never look
   again (2026-10-29). What it reads of a file changed in the last 5 seconds
   is no longer remembered.
+- Every byte of it is checked (since 2.15). Each build carries a seal: the
+  SHA-256 of the whole program, written in as the last step of the build
+  (`tools/seal.py`). A copy that doesn't match its seal, or a newer one without a seal, is
+  never started or installed, and the newest good copy is taken instead. The
+  seal finds damage; it isn't a signature, as anyone who can write these
+  folders can start programs anyway.
+- What was checked is what runs: the program is first copied to
+  `/data/ps5-theme/versions/<its seal>.elf`, read back, checked again and
+  started from there. Whatever happens to the file it came from after that
+  makes no difference.
+- The new version starts on trial. Its seal is noted in
+  `/data/ps5-theme/update-trial`, on the disk before it is started, so the
+  note is there even if the console goes down with it. Once it has run for 2
+  minutes, its manager answers and no home screen is closing, it has proved
+  itself, and the note says so from then on: a version that has worked is never
+  on trial again. If it never gets there (a crash, or a restart
+  within those minutes), the installed copies are still the older version;
+  the console starts that one, which says so once and doesn't start the new
+  one again. Copying the file to the console again, or downloading it again,
+  gives it another try.
 - It sends that program to the ELF loader on port 9021 (the standard PS5
   payload loader, which etaHEN also runs), which starts it as a new process.
 - The new copy finds the lock taken, asks the running copy's version, and if
@@ -439,7 +479,8 @@ as long as it runs, and the kernel releases it when the process ends.
   anything else. At boot, that means the newer copy puts the theme back, not
   the old one.
 - An old copy in the middle of an apply finishes it first, and the new copy
-  waits up to 3 minutes for that. The request carries the new copy's process
+  waits up to 3 minutes for that. Nor does it step aside while the home
+  screen is closing for rest mode, as it still has to take its overlays out. The request carries the new copy's process
   ID, and the old copy steps aside only if that process is still there.
 - A copy that isn't newer leaves the running one alone and exits. The new
   copy names itself `THEM00001`, as etaHEN's loader names plugins.
@@ -456,15 +497,15 @@ as long as it runs, and the kernel releases it when the process ends.
   version and started less than 2 minutes earlier: it is still starting.
   The Themes app starts ps5-theme when nothing answers, so it and a loader
   can start it at the same moment; the second copy then exits.
-- Once it runs, the new copy brings the installed copies up to date (since
-  1.62): every ps5-theme build in etaHEN's plugin folders or Payload
-  Manager's payload folders that is older than itself is replaced with its
+- Once it has proved itself (from 1.62 to 2.14, as soon as it ran), the new copy brings the installed copies up to date: every ps5-theme build in etaHEN's plugin folders, OnionHEN's
+  payloads folder (since 2.08) or Payload Manager's payload folders that is older than itself is replaced with its
   own program (with the `.plugin` header in etaHEN's folder, the plain
   program elsewhere). Without this, an update through the update folder would
   last only until the next start, when etaHEN or Payload Manager starts the
   old copy again. It is the one write outside the plugin's own folders (see
   [Never writing the system](#never-writing-the-system)). Payload Manager's
-  `meta.json` and anything that isn't a ps5-theme build are left alone.
+  `meta.json` and anything that isn't a ps5-theme build are left alone. An
+  installed copy of its own version that is damaged is replaced too (since 2.15).
 - The stop tool too (since 1.93): each build carries the
   `ps5-theme-stop.elf` of its own version and puts it in place of an older
   one in the same folders. A stop tool is known by its version marker, or,
@@ -508,7 +549,7 @@ updates itself:
   more.
 - **The plugin's update** goes to `/data/ps5-theme/update/ps5-theme.elf`
   (written beside, synced, then renamed), where the running copy finds it and
-  hands over as with a copy put there by hand (above).
+  hands over after rest mode, as with a copy put there by hand (above).
 - **The app's update** is installed first, and only while the app runs from
   `/data/homebrew/PPSA97103` (found from the folder the system shows as the
   app's `/app0`). Each file is written beside the one it replaces as
@@ -521,13 +562,45 @@ updates itself:
   and `sce_module` are never written.
 - **When.** The app asks the plugin to look when it opens, at most once a
   day, while **Check for Updates Automatically** is on (Settings, Software
-  Update; on by default). Installing is always a press of Install, twice.
+  Update; on by default). Updating is always a press of Install, twice; the
+  one install without a press is the app's first, below.
   A rest stops a download; it is tried again only when asked.
 
 **Trust.** Whoever controls the GitHub account and its releases can ship code
 to every console that installs an update from it, as with any app that updates
 itself. There is no separate signing key: the checks above guard against a
 broken or tampered download on the way, not against a bad release.
+
+## The app's first install
+
+Since 2.07, where ShadowMountPlus runs (see [The tile](#the-tile)) and
+`/data/homebrew/PPSA97103` doesn't exist, the plugin installs the Themes App
+by itself:
+
+- **What.** `Themes-App-<version>-install.zip` from the newest release, taken
+  and checked as an update is (above): uploaded, its size and SHA-256 as
+  GitHub lists them. Each name in it must be `eboot.bin` or under `assets/`,
+  `sce_sys/` or `sce_module/`, in plain characters, with no `..`, hidden or
+  empty part, and `sce_sys/param.json` must be there.
+- **How.** The whole folder is written in `/data/ps5-theme/app-new`, then
+  moved to `/data/homebrew/PPSA97103` by one rename, only while nothing is
+  there (`fs_app_install`). Both are on `/data`, so ShadowMountPlus, which
+  scans `/data/homebrew` every 15 seconds, never finds half an app. A failed
+  install leaves nothing behind.
+- **Said.** A notification as it starts ("Installing Themes App") and when it
+  is done, or, once a run, why it couldn't.
+- **Not with updates off.** With the app's **Check for Updates
+  Automatically** turned off (an app installed before, then deleted),
+  nothing is downloaded.
+- **Once.** `/data/ps5-theme/app-installed` records it, or an app found there
+  already in `/data/homebrew`, and it is never done again: an app you delete
+  isn't put back. Where the console has the app installed from elsewhere
+  (ShadowMountPlus also installs from extended storage and USB drives), or
+  its folder was deleted without an uninstall, the system's record of it is
+  there, and nothing is downloaded: never a second copy. Offline, or when the download fails, it
+  tries again every 30 minutes while the plugin runs; a zip it refuses waits
+  for the next start. Until the app is there, the Themes tile is made (see
+  [The tile](#the-tile)).
 
 ## Stopping without a restart
 
@@ -545,8 +618,8 @@ microsecond, a copy that had run for 43 minutes wasn't recognised
 out only the overlays of games' and apps' pictures and exits. Those must not
 stay in the home screen's view with nothing running to take them out at rest
 mode (see [Apps that wouldn't start](challenges.md#apps-that-wouldnt-start)). The rest of
-the theme stays, and the next copy carries on with it and puts the pictures
-back. A copy that doesn't stop within two minutes is ended, and so is a copy
+the theme stays, and the next copy carries on with it; the pictures go back
+when the home screen next starts (rest mode). A copy that doesn't stop within two minutes is ended, and so is a copy
 from before 1.50, which ends on the signal at once; once the lock is free
 the tool takes out the pictures' overlays it left. A running copy the tool
 can't find is left alone, and what the tool saw is written to
@@ -851,6 +924,9 @@ they are, and its list of a theme's parts with the console's own icons
 requests read them from the console as the page runs, from the console's own
 copy of each file (`stock_path`), never a theme's.
 
+- **`/api/theme/ui-icon?id=…&icon=iconid_…`**: the same from the theme's copy
+  of that file, or the console's own where the theme has none (the Control
+  Center strip and drawing), sent `no-store`.
 - **`/api/ui-icon?id=iconid_…`**: one icon of the main interface file
   (`Sce.PlayStation.PUI_UI3.rco`). Only the part of the file before its
   pictures is read to find them (about 200 KB of 39 MB on 13.42), once while
@@ -1098,6 +1174,17 @@ nothing else answers it. Changes still need the `X-PS5-Theme` header, which
 another site's page can't send.
 
 ## The tile
+
+Since 2.07, made only where the Themes App can't be the way in. The plugin
+looks for ShadowMountPlus at each start the way it finds its own copy, by the
+name its thread gives itself (`shadowmountplus.elf`, read as ShadowMountPlus
+reads it), or by its web API answering on port 10101. When `/data/shadowmount`
+exists but it isn't running yet, as at boot, the plugin waits for it up to
+three minutes. Where it runs, the plugin installs the Themes App (see
+[The app's first install](#the-apps-first-install)) and makes the tile only
+while the app isn't in `/data/homebrew`: not installed yet, offline, with
+**Check for Updates Automatically** turned off, deleted, or installed from
+another drive. A tile made before stays until you delete it.
 
 A deep-link app: only `param.json` and `icon0.png` under
 `/user/app/THEM00001`, with a `deeplinkUri` that opens the local manager in

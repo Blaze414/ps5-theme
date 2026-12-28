@@ -91,6 +91,10 @@ int      plat_find_process(const char *name);
    every payload's process is named after the loader ("payload.elf"). */
 int      plat_find_named_thread(const char *name, int except);
 
+/* Another payload's process, by the name its main thread gives itself (as ShadowMountPlus names its own), read the
+   way that payload finds its own copy on the console: the pid, or -1. */
+int      plat_find_payload(const char *name);
+
 /* When process `pid` started (an opaque, nonzero count), or 0 if there is no
    such live process: with the pid, it tells a process from a later one
    that reused the pid. */
@@ -170,6 +174,11 @@ int      plat_process_exiting(int pid);
 /* 1 once the system has begun closing the home screen, for rest mode, a restart or turning off: seconds before its
    process begins to exit. 0 otherwise, or where it can't be told. */
 int      plat_shell_closing(void);
+
+/* The console's power state: PLAT_AWAKE while it is in use, others while it goes into rest mode, rests or turns off
+   (500 main-on-standby, 300 suspending: 13.42's kernel log). -1 where it can't be told. */
+#define PLAT_AWAKE 1000
+int      plat_power_state(void);
 
 /* One unmount attempt, without waiting for the folder to be free. */
 int      plat_unmount_once(const char *on);

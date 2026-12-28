@@ -379,6 +379,18 @@ source_in_use(const char *dir) {
   return 0;
 }
 
+/* Do the records say an overlay is on `path` or a folder it is in? Asked besides the system (covered_by_us) before a
+   kept copy is changed: one wrong answer there would put the theme's files in the copy of the system's. */
+static int
+recorded_over(const char *path) {
+  int n = read_mount_records(records, MAX_RECORDS);
+  for(int i = 0; i < n; i++) {
+    size_t len = strlen(records[i].on);
+    if(len && !strncmp(records[i].on, path, len) && (!path[len] || path[len] == '/')) return 1;
+  }
+  return 0;
+}
+
 static void mirror_paths(const char *real, char *dir, size_t dsize, char *mark, size_t msize);
 
 /* A verified copy of the system's folder `real` over `on`, where an overlay
@@ -415,6 +427,17 @@ adopt_left_overlay(const char *on, const char *dir) {
   if(top < 0) return -1;
   snprintf(records[top].src, sizeof(records[top].src), "%s", dir);
   return write_mount_records(records, n);
+}
+
+/* An overlay left in use under a held mount shows the folder that was renamed to `dir` (an unchanged folder, reused):
+   its record says where that folder is now. Only when the record's folder is gone and it is of the same real folder. */
+static void
+follow_renamed_stage(const char *on, const char *dir, const char *real) {
+  int n = read_mount_records(records, MAX_RECORDS), top = -1;
+  for(int i = 0; i < n; i++) if(!strcmp(records[i].on, on)) top = i;
+  if(top < 0 || strcmp(records[top].real, real) || fs_is_dir(records[top].src)) return;
+  snprintf(records[top].src, sizeof(records[top].src), "%s", dir);
+  write_mount_records(records, n);
 }
 
 /* The same, recorded in MOUNTS_FILE: for an apply whose new overlay didn't
@@ -527,8 +550,8 @@ revert_mounts(const char *keep, const char *const *covers, int ncovers, int *def
    /user/app/<title>/sce_sys, CATALOG_DIR/appmeta/<title> and
    CATALOG_DIR/conceptmeta/<concept>). */
 
-#define ICONS_HINT "To see the new game and app icons on the home screen, put the console in rest mode and wake it. " \
-                   "The Game Library and the backgrounds show them already."
+#define ICONS_HINT "To see the new game and app pictures, on the home screen, in the Game Library and as backgrounds, " \
+                   "put the console in rest mode and wake it."
 #define MUSIC_HINT "To hear the new home music, highlight a game or app that plays its own music, let it play, " \
                    "then go back to the home screen."
 #define FONTS_HINT "To see the new font, put the console in rest mode and wake it. If the text looks wrong, " \
@@ -754,7 +777,7 @@ cmp_job(const void *a, const void *b) {
    A verified copy of each system folder a theme overlays, kept per firmware at
    STOCK_DIR/<fw><folder>, which is also where stock_path() finds the system
    version of a file. It is made once, while none of our overlays covers the
-   folder. Staging then links its files instead of copying the folder again,
+   folder, and follows what changes there later (refresh_mirror). Staging then links its files instead of copying the folder again,
    so it takes seconds and can run while the previous theme is still shown. */
 
 static void
@@ -873,6 +896,71 @@ write_fingerprint(const char *mark, uint64_t fp) {
   if(fs_write_file(path, line, (size_t)n)) log_err("could not write %s", path);
 }
 
+/* How many files of the system folder `live` were added, removed or changed since `copy` was made of it, or -1 if that
+   can't be told; with `update`, the copy is brought in line too. Only a file of another size, or dated after its copy,
+   is read: OnionHEN writes its logo again at every start, and the folder holds over 100 MB.
+   shortcut: a file changed to the same size with an older date isn't noticed, compare all contents if one ever is. */
+static int
+mirror_changes(const char *live, const char *copy, int update, int depth) {
+  int changes = 0;
+  for(int gone = 0; gone < 2; gone++) {   /* what is there now, then what was only there before */
+    DIR *d = depth > 32 ? NULL : opendir(gone ? copy : live);
+    if(!d) return -1;
+    struct dirent *e;
+    while(changes >= 0 && (errno = 0, e = readdir(d))) {
+      if(!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+      char a[PATH_MAX], b[PATH_MAX];
+      struct stat sa, sb;
+      if(snprintf(a, sizeof(a), "%s/%s", live, e->d_name) >= (int)sizeof(a) ||
+         snprintf(b, sizeof(b), "%s/%s", copy, e->d_name) >= (int)sizeof(b)) { changes = -1; break; }
+      int no_a = lstat(a, &sa) ? errno : 0, no_b = lstat(b, &sb) ? errno : 0, one = 0;
+      if((no_a && no_a != ENOENT) || (no_b && no_b != ENOENT)) { changes = -1; break; }
+      if(gone) {
+        if(!no_a) continue;
+        one = 1;
+        if(update && fs_rm_rf_under(STOCK_DIR, b)) one = -1;
+      } else if(no_a) {
+        continue;   /* (removed just now) */
+      } else if(!no_b && (sa.st_mode & S_IFMT) != (sb.st_mode & S_IFMT)) {
+        one = -1;
+      } else if(S_ISDIR(sa.st_mode) && !no_b) {
+        one = mirror_changes(a, b, update, depth + 1);
+      } else if(S_ISDIR(sa.st_mode) || S_ISREG(sa.st_mode)) {
+        uint32_t ca, cb;
+        uint64_t za, zb, budget = STAGE_SIZE_LIMIT;
+        one = no_b || sa.st_size != sb.st_size;
+        if(!one && sa.st_mtime > sb.st_mtime)
+          one = fs_crc32_file(a, &ca, &za) || fs_crc32_file(b, &cb, &zb) ? -1 : ca != cb || za != zb;
+        if(one > 0 && update &&
+           (S_ISDIR(sa.st_mode) ? copy_tree(a, b, &budget, 0) || same_tree(a, b, 0)
+                                : copy_file(a, b, &budget, NULL) || fs_crc32_file(a, &ca, &za) ||
+                                  fs_crc32_file(b, &cb, &zb) || ca != cb || za != zb)) one = -1;
+      }
+      if(one > 0 && update) log_msg("%s %s since its copy was kept", a, gone ? "was removed" : "changed");
+      changes = one < 0 ? -1 : changes + one;
+    }
+    if(!e && errno) changes = -1;
+    closedir(d);
+    if(changes < 0) return -1;
+  }
+  return changes;
+}
+
+/* A system folder's copy follows the folder: HENs keep files of their own there (OnionHEN its logo, in vsh_asset), and
+   one from a HEN no longer used was shown over the new one's for as long as a theme was on (until 2.16). The mark goes
+   first and comes back last: a copy half updated is made again, and stage folders built from the old one aren't reused. */
+static int
+refresh_mirror(const char *real, const char *dir, const char *mark) {
+  int n = mirror_changes(real, dir, 0, 0);
+  if(n < 0) log_err("could not compare %s with its copy; the copy stays as it is", real);
+  if(n <= 0) return 0;
+  if(fs_unlink(mark) || mirror_changes(real, dir, 1, 0) < 0 || fs_write_file(mark, "ok\n", 3)) {
+    log_err("could not update the copy of %s", real);
+    return -1;
+  }
+  return 0;
+}
+
 /* 0 with the mirror's path in `dir`; 1 if it must first be made but one of
    our overlays covers the folder; -1 if it could not be made. */
 static int
@@ -884,9 +972,9 @@ ensure_mirror(const char *real, char *dir, size_t size) {
   if(!access(mark, F_OK)) {
     /* A game's or app's folder changes when it is installed again or
        updated: a copy that no longer matches is made again, while none of
-       our overlays covers the folder (system folders only change with the
-       firmware). */
-    if(!title_folder(real) || covered_by_us(real) || source_in_use(dir)) return 0;
+       our overlays covers the folder. */
+    if(covered_by_us(real) || source_in_use(dir)) return 0;
+    if(!title_folder(real)) return recorded_over(real) ? 0 : refresh_mirror(real, dir, mark);
     /* Unchanged since it was last found the same (each file's identity, size and time): nothing is read. Comparing
        every file of every game's folder, both ways, at every apply took 30 s on the console (1.77): the theme's
        overlays are in the home screen's view, never on the folders themselves, so none of them was ever skipped. */
@@ -901,7 +989,7 @@ ensure_mirror(const char *real, char *dir, size_t size) {
   }
   if(covered_by_us(real)) return 1;
   crumb(CRUMB_MAIN, "keeping a copy of %s", real);
-  log_msg("keeping a verified copy of %s (once per firmware)", real);
+  log_msg("keeping a verified copy of %s", real);
   copy_meter = &mirror_meter;
   int copied = !copy_tree(real, dir, &budget, 0);
   copy_meter = NULL;
@@ -1190,10 +1278,13 @@ next_generation(void) {
 
 /* plat_mount_ro, but never into a closed sandbox, nor into a ShellUI sandbox but the watched one: checked before,
    and after, as the guard thread may close it meanwhile (it stops watching it, then marks it, before it lists what
-   to take out, so one of the two sees the mount). Every overlay of ours goes on through here. 1 if skipped. */
+   to take out, so one of the two sees the mount). Every overlay of ours goes on through here. 1 if skipped,
+   2 if it is a game's picture or a font and the home screen is already running (HOME_STARTING_MS in shellui.c). */
 int
 mount_overlay(const char *src, const char *on) {
   if(sandbox_closed(on) || shellui_box_unwatched(on) || restart_hold(on)) return 1;
+  if(!strncmp(on, SHELLUI_SANDBOX, sizeof(SHELLUI_SANDBOX) - 1) && title_mount_point(on) && !shellui_starting() &&
+     (font_mount_point(on) || !shellui_young())) return 2;
   /* The folder shown is the one built: held open from the plugin's folder down (never through a link) while the
      system mounts it by name, and the overlay's top folder compared with it afterwards (an overlay shows its folder's
      inode). A stage folder swapped as it is mounted never stays. */
@@ -1400,7 +1491,10 @@ plan_jobs(job_t *jobs, int *failed, int quiet) {
       if(!quiet && strlen(mount_on) != wanted_len) {
         log_msg("mounting %s from its parent %s (path length limit)", targets[i], mount_on);
       }
-      if(njobs == MAX_JOBS) break;
+      if(njobs == MAX_JOBS) {
+        if(!quiet) log_err("%s: too many places to apply; this one keeps the console's files", mount_on), (*failed)++;
+        break;
+      }
       snprintf(jobs[njobs].on, PATH_MAX, "%s", mount_on);
       snprintf(jobs[njobs].real, PATH_MAX, "%s", real);
       jobs[njobs].view = v >= 0;
@@ -1529,7 +1623,7 @@ applied_files_unchanged(const char *name) {
 int
 apply_theme(const char *name) {
   char path[PATH_MAX], files_root[PATH_MAX], fw[16], want_fw[64], title[128];
-  int count = 0, mounted = 0, verified = 0, failed = 0, skipped = 0;
+  int count = 0, mounted = 0, verified = 0, failed = 0, skipped = 0, held = 0;
   long long t_start = mono_ms(), t_prepared = t_start, t_switched = t_start;
 
   static prev_stage_t prev[MAX_PREV];
@@ -1691,9 +1785,11 @@ apply_theme(const char *name) {
       continue;
     }
     if(r) {
+      held += r == 2;
       if(r < 0) log_err("mount %s -> %s failed: %s", st->dir, j->on, strerror(errno));
       if(r < 0 && !j->view) failed++;
-      if(job_left[i]) cover_left_theme(j->on, j->real);
+      if(r == 2 && job_left[i]) follow_renamed_stage(j->on, st->dir, j->real);   /* (what shows stays: see mount_overlay) */
+      else if(job_left[i]) cover_left_theme(j->on, j->real);
       continue;
     }
     if(record_mount(j->on, st->dir, st->real)) log_err("could not record mount %s", j->on);
@@ -1736,7 +1832,8 @@ apply_theme(const char *name) {
     if(j->view) views_mounted++;
     mounted++;
   }
-  if(mounted) {   /* kept for the view watcher, and for a new copy to carry on with */
+  if(held) log_msg("theme %s: %d folder(s) of games' pictures and fonts wait for the home screen to start again", name, held);
+  if(mounted || held) {   /* kept for the view watcher, and for a new copy to carry on with */
     live_stages = nstages;
     snprintf(live_theme, sizeof(live_theme), "%s", name);
     save_live();
@@ -1762,7 +1859,7 @@ apply_theme(const char *name) {
   if(!access(path, F_OK) && access(home, F_OK)) {
     snprintf(music, sizeof(music), " The music is not converted to home music yet: open the theme in the editor.");
   }
-  if(!mounted) {
+  if(!mounted && !held) {
     set_result("%s was not applied: none of its files passed the checks. The log in Settings says why.%s%s", title, music, games);
     toast("Theme not applied", "%s: none of its files passed the checks. The log in the manager's Settings says why.", title);
     return -1;

@@ -61,7 +61,7 @@ std::string read(const std::string &path)
 }
 
 // "/api/theme/preview?id=snoopy&v=17" -> <answers>/preview/snoopy (its home screen picture stands in for kind=home,
-// and preview/snoopy.cc for kind=cc); "/api/ui-icon?id=X" -> <answers>/icon/X; "/api/asset?path=/a/b.png" ->
+// and preview/snoopy.cc for kind=cc); "/api/ui-icon?id=X" -> <answers>/icon/X (a theme's own: <answers>/theme-icon/X); "/api/asset?path=/a/b.png" ->
 // <answers>/asset/b.png
 std::string answer_file(const std::string &answers, const std::string &path)
 {
@@ -73,6 +73,8 @@ std::string answer_file(const std::string &answers, const std::string &path)
     if (path.rfind("/api/theme/preview?id=", 0) == 0)
         return answers + "/preview/" + id("/api/theme/preview?id=") +
                (path.find("&kind=cc") != std::string::npos ? ".cc" : "");
+    if (path.rfind("/api/theme/ui-icon?", 0) == 0)
+        return answers + "/theme-icon/" + path.substr(path.find("&icon=") + 6);
     if (path.rfind("/api/ui-icon?id=", 0) == 0)
         return answers + "/icon/" + id("/api/ui-icon?id=");
     if (path.rfind("/api/asset?path=", 0) == 0) // a console file: <answers>/asset/<its name>
@@ -370,11 +372,17 @@ int main(int argc, char **argv)
         applying.applying = true;
     }
     shot(applying, "3-themes-applying");
-    frames(view, 6, press(Action::page_next), "R1 to Activity");
-    shot(view, "4-activity");
-    frames(view, 6, move(Direction::down), "down");
-    frames(view, 6, move(Direction::down));
-    shot(view, "5-activity-older");
+    {
+        themes::Link::View failed = view;
+        failed.notice = "The theme's font couldn't be added to the home screen: the console has too little free space for "
+                        "the copy it needs, so the theme was left as it was before. Free some space, then apply it again.";
+        failed.notice_id = view.notice_id + 1;
+        shot(failed, "4-themes-failed");
+        frames(failed, 500, InputFrame{}, "the timed notice ends: the failure stays");
+        shot(failed, "5-themes-failed-later");
+        frames(failed, 6, press(Action::west), "Square: dismissed");
+        shot(failed, "6-themes-dismissed");
+    }
     frames(view, 6, press(Action::page_next), "R1 to Settings");
     shot(view, "6-settings-notifications");
     frames(view, 6, press(Action::confirm), "Cross on Notifications");

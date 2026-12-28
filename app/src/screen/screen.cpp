@@ -26,7 +26,7 @@ constexpr float kTabsY = 92.0f;    // the tab bar's centre line
 // Tab names as the console home screen's Games/Media (measured): 35 px, 84 px apart, about 1.2 times the text
 // under them.
 constexpr float kTabSize = 35.0f, kTabGap = 84.0f;
-constexpr float kPageTop = 176.0f; // where Activity and Settings start
+constexpr float kPageTop = 176.0f; // where Settings starts
 constexpr float kRowTop = 640.0f;  // the theme cards
 // Settings' right column, its rows' edges: its words start at 676 and end at 1728, as the console's own Settings.
 constexpr float kPaneLeft = 652.0f, kPaneRight = 1752.0f;
@@ -44,12 +44,12 @@ constexpr const char *kNone = "none";
 
 constexpr float kChromeSeconds = 3.0f; // the preview's labels, after the last press
 constexpr ui::Button kIconButtons[] = {ui::Button::cross, ui::Button::circle, ui::Button::triangle, ui::Button::l1,
-                                       ui::Button::r1};
+                                       ui::Button::r1, ui::Button::square};
 constexpr const char *kIconIds[] = {"iconid_controller_key_face_cross", "iconid_controller_key_face_circle",
                                     "iconid_controller_key_face_triangle", "iconid_controller_key_l1",
-                                    "iconid_controller_key_r1"};
+                                    "iconid_controller_key_r1", "iconid_controller_key_face_square"};
 
-const char *const kTabNames[] = {"Themes", "Activity", "Settings"};
+const char *const kTabNames[] = {"Themes", "Settings"};
 
 // As the web manager names them (web/js/settings/settings.js), in the console's Title Case, and Sound, the app's own
 // (its music), where the console's Settings has it. One line each, as the console's own Settings lists its sections.
@@ -107,16 +107,6 @@ std::string section_icon_path(int i)
     return std::string("/api/ui-icon?id=") + kSectionIcons[i];
 }
 
-std::string seconds_text(int ms)
-{
-    char out[32];
-    if (ms < 10000)
-        std::snprintf(out, sizeof(out), "%d.%d s", ms / 1000, ms % 1000 / 100);
-    else
-        std::snprintf(out, sizeof(out), "%d s", (ms + 500) / 1000);
-    return out;
-}
-
 std::string ago_text(long long seconds)
 {
     if (seconds < 60)
@@ -151,7 +141,7 @@ std::string software_text(const themes::Software *s, long long now)
     if (s->state == "installing")
         return "Putting it in place…";
     if (s->state == "done") // (the plugin's part: until the new copy takes over, which starts again at idle)
-        return s->plugin_newer ? "Installed. PS5 Themes restarts in a few seconds; your theme stays on"
+        return s->plugin_newer ? "Downloaded. Put the console in rest mode to finish; your theme stays on"
                                : "Installed. Up to date";
     if (s->state == "failed" && !s->error.empty())
         return "Didn't finish: " + s->error;
@@ -355,6 +345,21 @@ gfx::ArtworkCache::Pixels decode_artwork(const std::string &path, const std::str
     const std::size_t start = body.find_first_not_of(" \t\r\n");
     if (start != std::string::npos && body[start] == '<')
     {
+        if (const auto png = themes::svg::embedded_png(body)) // a theme's own icon: a picture inside the SVG
+        {
+            int w = 0, h = 0, n = 0;
+            const auto *bytes = reinterpret_cast<const stbi_uc *>(png->data());
+            const int length = static_cast<int>(png->size());
+            if (!stbi_info_from_memory(bytes, length, &w, &h, &n) || w < 1 || h < 1 || w > limit || h > limit)
+                return {};
+            stbi_uc *decoded = stbi_load_from_memory(bytes, length, &w, &h, &n, 4);
+            if (decoded == nullptr)
+                return {};
+            gfx::ArtworkCache::Pixels own{w, h, {}};
+            own.rgba = themes::picture::fit_width(decoded, own.width, own.height, std::min(kIconPixels, limit));
+            stbi_image_free(decoded);
+            return own;
+        }
         auto image = themes::svg::rasterize(body, std::min(kIconPixels, limit));
         if (!image)
             return {};
@@ -455,33 +460,6 @@ Screen::Screen(const ui::Fonts &fonts, themes::Link &link, Hooks hooks)
         s.entrance_step = 0.0f;
         s.focus_shift = 0.0f;
     };
-    list_style(activity_.style);
-    activity_.set_bounds({kLeft - 24.0f, kPageTop + 40.0f, 900.0f, kBottom - 64.0f - (kPageTop + 40.0f)});
-    // Each row drawn here: the time moves on by itself, and a red dot beside it marks what didn't work, so every
-    // title keeps one left edge.
-    activity_.content = [this](ui::Canvas &canvas, const gfx::Rect &row, const ui::ListItem &item, int, float focus)
-    {
-        const auto &list = *view_.activity;
-        if (item.tag < 0 || item.tag >= static_cast<int>(list.size()))
-            return;
-        const Entry &e = list[static_cast<std::size_t>(item.tag)];
-        const ui::Theme &t = theme();
-        focus_box(canvas.list, row, focus, canvas.time);
-        const float right = row.x + row.w - activity_.style.padding;
-        const std::string when = e.pending ? "Under way" : ago(e.at_ms);
-        const float when_x = right - fonts_.regular.measure(when, 22.0f);
-        ui::text(canvas.list, fonts_.regular, when, right, row.cy() + 8.0f, 22.0f, e.pending ? t.text : t.text_muted,
-                 gfx::Align::right);
-        if (e.failed)
-            canvas.list.circle(when_x - 16.0f, row.cy(), 5.0f, t.danger);
-        ui::ListItem words;
-        words.title = e.title;
-        if (!e.pending)
-            words.subtitle = e.detail;
-        row_text(canvas, activity_.style, row, words, when_x - 48.0f);
-        divider(canvas.list, activity_.style, row, focus);
-    };
-
     list_style(sections_.style);
     sections_.set_bounds({kLeft - 24.0f, kPageTop + 40.0f, 520.0f, std::size(kSections) * 98.0f});
     std::vector<ui::ListItem> rows(std::size(kSections));
@@ -581,16 +559,16 @@ void Screen::update(const themes::Link::View &view, const InputFrame &input, flo
 {
     const bool was_applying = view_.applying;
     view_ = view;
-    bool knocked = false;
     if (view_.notice_id != notice_seen_)
     {
         quit_when_started_ = false; // (refused, or nothing answered)
         notice_seen_ = view_.notice_id;
         if (!view_.notice.empty())
         {
-            say(view_.notice, true);
-            feedback.play(audio::Cue::error);
-            knocked = true;
+            say(view_.notice, view_.notice_trouble);
+            if (view_.notice_trouble)
+                failure_ = view_.notice;
+            feedback.play(view_.notice_trouble ? audio::Cue::error : audio::Cue::notify);
             if (!view_.applying)
                 watching_apply_ = false; // the apply was refused before it started: this was its sound
         }
@@ -613,18 +591,21 @@ void Screen::update(const themes::Link::View &view, const InputFrame &input, flo
         }
     }
     // A theme the player applied here is done: one chime when it is on the console (the card's mark moves to it),
-    // else one knock and what the plugin said, for a while. The whole story is in Activity.
+    // else one knock and what the plugin said, which stays on Themes until dismissed.
     if (watching_apply_ && was_applying && !view_.applying)
     {
         watching_apply_ = false;
         const std::string on = view_.snapshot ? view_.snapshot->applied : std::string();
         if (on == (watching_id_ == kNone ? std::string() : watching_id_))
-            feedback.play(audio::Cue::notify);
-        else if (!knocked)
         {
-            feedback.play(audio::Cue::error);
-            const std::string said = view_.snapshot ? themes::first_sentence(view_.snapshot->result) : std::string();
-            say(said.empty() ? std::string("That theme wasn't applied. Activity says why.") : said, true);
+            feedback.play(audio::Cue::notify);
+            // What the plugin says to do to see it (rest mode), shown for a while: the home screen reads the new icons
+            // and font only as it starts.
+            // (all of what follows the first sentence: it also says what couldn't be applied)
+            const std::string tip = view_.snapshot ? themes::after_first_sentence(view_.snapshot->result) : std::string();
+            if (!tip.empty())
+                say(tip, false);
+            failure_.clear();
         }
     }
     notice_left_ = std::max(notice_left_ - dt, 0.0f);
@@ -633,7 +614,6 @@ void Screen::update(const themes::Link::View &view, const InputFrame &input, flo
         armed_ = 0;
 
     sync_cards();
-    sync_activity();
     sync_pane();
     if (preview_ && (view_.reach != themes::Link::Reach::ready || !find(view_.snapshot.get(), preview_id_)))
         preview_ = false; // the plugin went, or the theme did
@@ -660,8 +640,6 @@ void Screen::update(const themes::Link::View &view, const InputFrame &input, flo
             switch_tab(1, feedback);
         else if (tab_ == Tab::themes)
             update_themes(input, feedback);
-        else if (tab_ == Tab::activity)
-            update_activity(input, feedback);
         else
             update_settings(input, feedback);
     }
@@ -684,7 +662,6 @@ void Screen::update(const themes::Link::View &view, const InputFrame &input, flo
     }
 
     row_.update(dt);
-    activity_.update(dt);
     sections_.update(dt);
     pane_.update(dt);
     log_view_.update(dt);
@@ -719,7 +696,7 @@ float Screen::page_alpha(Tab which) const
 void Screen::switch_tab(int step, ui::Feedback &feedback, audio::Cue cue)
 {
     const int next = static_cast<int>(tab_) + step;
-    if (next < 0 || next > 2)
+    if (next < 0 || next > 1)
         return edge(feedback);
     page_from_ = tab_, page_t_ = 0.0f;
     tab_ = static_cast<Tab>(next);
@@ -740,6 +717,8 @@ void Screen::update_themes(const InputFrame &input, ui::Feedback &feedback)
 {
     if (ids_.empty())
         return;
+    if (input.is_pressed(Action::west) && !failure_.empty()) // Square: the last failure has been read
+        failure_.clear(), notice_left_ = 0.0f;
     // Triangle, the viewpoint: the theme seen as the console will show it. No theme has nothing of its own to show.
     if (input.is_pressed(Action::north))
     {
@@ -781,7 +760,8 @@ void Screen::update_themes(const InputFrame &input, ui::Feedback &feedback)
         {
             const std::string why = "It was made for firmware " + t->firmware + "; this console runs " +
                                     view_.snapshot->firmware + ".";
-            say(t->name + " can't be applied here. " + why, true);
+            failure_ = t->name + " can't be applied here. " + why;
+            say(failure_, true);
             link_.note(t->name + " wasn't applied", why, true);
         }
     }
@@ -808,12 +788,6 @@ void Screen::update_preview(const InputFrame &input, ui::Feedback &feedback)
         preview_cc_ = cc;
         feedback.play(audio::Cue::tab);
     }
-}
-
-void Screen::update_activity(const InputFrame &input, ui::Feedback &feedback)
-{
-    if (activity_.handle(input, feedback) == ui::Event::cancelled)
-        switch_tab(-static_cast<int>(tab_), feedback, audio::Cue::count);
 }
 
 void Screen::update_settings(const InputFrame &input, ui::Feedback &feedback)
@@ -1080,30 +1054,6 @@ void Screen::sync_artwork()
     }
 }
 
-void Screen::sync_activity()
-{
-    const auto &list = *view_.activity;
-    if (view_.activity.get() == activity_seen_)
-        return;
-    const int old_focus = activity_.focus();
-    const std::size_t added = list.size() >= activity_count_ ? list.size() - activity_count_ : 0;
-    activity_seen_ = view_.activity.get();
-    activity_count_ = list.size();
-    std::vector<ui::ListItem> rows;
-    for (std::size_t k = list.size(); k-- > 0;)
-    {
-        const Entry &e = list[k];
-        ui::ListItem row;
-        row.title = e.title;
-        row.tag = static_cast<int>(k);
-        rows.push_back(std::move(row));
-    }
-    activity_.set_items(std::move(rows));
-    // The newest stays in view; an older one the player is reading stays under the focus.
-    activity_.set_focus(old_focus <= 0 ? 0 : std::min(old_focus + static_cast<int>(added), static_cast<int>(list.size()) - 1),
-                        true);
-}
-
 // The Settings pane's rows, for the section under the focus; rebuilt when what they list changes.
 void Screen::sync_pane()
 {
@@ -1165,7 +1115,7 @@ void Screen::sync_pane()
         {
             ui::ListItem install = row("Install " + newer_text(*sw),
                                        sw->app_newer ? "From GitHub. This app closes; the console says when it's ready"
-                                                     : "From GitHub. PS5 Themes restarts by itself; your theme stays on",
+                                                     : "From GitHub. Rest mode finishes it; your theme stays on",
                                        kTagInstall);
             install.value = themes::size_text((sw->plugin_newer ? sw->plugin_bytes : 0) + (sw->app_newer ? sw->app_bytes : 0));
             rows.push_back(std::move(install));
@@ -1252,11 +1202,6 @@ std::string Screen::preview_path(bool control_center) const
     return t ? themes::scene_path(*t, control_center) : std::string();
 }
 
-std::string Screen::ago(std::int64_t at_ms) const
-{
-    return ago_text(std::max<std::int64_t>(themes::now_ms() - at_ms, 0) / 1000);
-}
-
 // ---- drawing ----
 
 float Screen::button_width(ui::Button button, float size) const
@@ -1321,7 +1266,7 @@ void Screen::draw(gfx::DrawList &list, float time) const
         picture(behind_before_, 1.0f - behind_fade_);
         picture(behind_, behind_fade_);
         // Under the tabs, and under the words and cards below, so they read on any picture: the look's Settings
-        // background, as on Activity and Settings (Sony's dark for pictures is one violet for PS2 and PS3, so the
+        // background, as on Settings (Sony's dark for pictures is one violet for PS2 and PS3, so the
         // tabs didn't match, 1.5); the drawn one's colours (backdrop()) until that picture arrives.
         const gfx::Artwork bg = backdrop_ ? artwork_.get(backdrop_) : gfx::Artwork{};
         const float k = bg.status == gfx::ArtworkStatus::ready ? backdrop_in_ : 0.0f;
@@ -1394,8 +1339,6 @@ void Screen::draw(gfx::DrawList &list, float time) const
         list.push_opacity(page_alpha(which));
         if (which == Tab::themes)
             draw_themes(list, canvas);
-        else if (which == Tab::activity)
-            draw_activity(list, canvas);
         else
             draw_settings(list, canvas);
         list.pop_opacity();
@@ -1406,10 +1349,15 @@ void Screen::draw(gfx::DrawList &list, float time) const
         page(tab_);
 
     // The status line: a refusal for a while, else what the plugin is doing.
-    if (notice_left_ > 0.0f)
+    // A notice for a while; on Themes, the last failure after it, until dismissed or something is applied.
+    const bool kept = notice_left_ <= 0.0f && tab_ == Tab::themes && !view_.applying && !failure_.empty();
+    if (notice_left_ > 0.0f || kept)
     {
-        list.circle(kLeft + 6.0f, kBottom - 7.0f, 5.0f, notice_trouble_ ? t.danger : t.text);
-        ui::paragraph(list, fonts_.regular, notice_, kLeft + 24.0f, kBottom, 22.0f, 1180.0f, 30.0f, t.text, 1);
+        const std::string &words = kept ? failure_ : notice_;
+        const auto lines = ui::paragraph_lines(fonts_.regular, words, 22.0f, 1180.0f, 3);
+        const float y = kBottom - static_cast<float>(std::max<std::size_t>(lines.lines.size(), 1) - 1) * 30.0f;
+        list.circle(kLeft + 6.0f, y - 7.0f, 5.0f, kept || notice_trouble_ ? t.danger : t.text);
+        ui::paragraph(list, fonts_.regular, words, kLeft + 24.0f, y, 22.0f, 1180.0f, 30.0f, t.text, 3);
     }
     else if (view_.applying && s != nullptr)
     {
@@ -1537,8 +1485,8 @@ void Screen::draw_tabs(gfx::DrawList &list) const
     const ui::Theme &t = theme();
     float x = kLeft;
     x += draw_button(list, ui::Button::l1, x, kTabsY, 44.0f) + 28.0f;
-    float starts[3], widths[3];
-    for (int i = 0; i < 3; ++i)
+    float starts[2], widths[2];
+    for (int i = 0; i < 2; ++i)
     {
         const bool on = static_cast<int>(tab_) == i;
         widths[i] = fonts_.semibold.measure(kTabNames[i], kTabSize);
@@ -1548,7 +1496,7 @@ void Screen::draw_tabs(gfx::DrawList &list) const
     }
     draw_button(list, ui::Button::r1, x - kTabGap + 28.0f, kTabsY, 44.0f);
     // The mark glides under the page that is open, centred on its name.
-    const int a = std::clamp(static_cast<int>(std::floor(tab_bar_)), 0, 2), b = std::min(a + 1, 2);
+    const int a = std::clamp(static_cast<int>(std::floor(tab_bar_)), 0, 1), b = std::min(a + 1, 1);
     const float f = tab_bar_ - static_cast<float>(a);
     const float ca = starts[a] + widths[a] / 2.0f, cb = starts[b] + widths[b] / 2.0f;
     list.rounded_rect({ca + (cb - ca) * f - 16.0f, kTabsY + 30.0f, 32.0f, 4.0f}, 2.0f, t.text); // clear of g and y
@@ -1600,33 +1548,6 @@ void Screen::draw_qr(gfx::DrawList &list, float right, float top) const
     if (view_.access && view_.access->mode == "paired")
         ui::text(list, fonts_.regular, "A new phone asks for a code this console shows", text_right, top + 140.0f,
                  20.0f, t.text_muted, gfx::Align::right);
-}
-
-void Screen::draw_activity(gfx::DrawList &list, ui::Canvas &canvas) const
-{
-    const ui::Theme &t = theme();
-    ui::text(list, fonts_.regular, "Since the app opened, newest first", kLeft, kPageTop + 16.0f, 20.0f,
-             t.text_muted);
-    activity_.draw(canvas);
-    const int at = activity_.focus();
-    const auto &entries = *view_.activity;
-    if (at < 0 || at >= static_cast<int>(activity_.items().size()))
-        return;
-    const int index = activity_.items()[static_cast<std::size_t>(at)].tag;
-    if (index < 0 || index >= static_cast<int>(entries.size()))
-        return;
-    const Entry &e = entries[static_cast<std::size_t>(index)];
-    const float x = 1080.0f, width = kRight - x;
-    float y = kPageTop + 84.0f;
-    y = ui::paragraph(list, fonts_.semibold, e.title, x, y, 30.0f, width, 40.0f, t.text, 4);
-    std::string when = e.pending ? "Under way" : ago(e.at_ms);
-    if (e.took_ms >= 0)
-        when += "  \xc2\xb7  took " + seconds_text(e.took_ms);
-    if (e.failed)
-        list.circle(x + 6.0f, y + 2.0f, 5.0f, t.danger);
-    ui::text(list, fonts_.regular, when, x + (e.failed ? 22.0f : 0.0f), y + 10.0f, 20.0f, t.text_muted);
-    if (!e.detail.empty())
-        ui::paragraph(list, fonts_.regular, e.detail, x, y + 64.0f, 24.0f, width, 36.0f, t.text, 14);
 }
 
 void Screen::draw_facts(gfx::DrawList &list, float x, float y, float width,
@@ -1782,6 +1703,8 @@ void Screen::draw_hints(gfx::DrawList &list) const
         if (at >= 0 && at < static_cast<int>(row_.items().size()) && !row_.items()[static_cast<std::size_t>(at)].disabled &&
             !view_.applying)
             hints.push_back({ui::Button::cross, "Apply"});
+        if (!failure_.empty() && !view_.applying)
+            hints.push_back({ui::Button::square, "Dismiss"});
     }
     else if (tab_ == Tab::settings && in_pane_ && pane_.focus() >= 0 && pane_.focus() < static_cast<int>(pane_.items().size()) &&
              static_cast<Section>(std::max(sections_.focus(), 0)) != Section::log)

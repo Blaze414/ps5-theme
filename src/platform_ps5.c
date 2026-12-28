@@ -260,7 +260,10 @@ plat_toast(const char *title, const char *detail, const char *icon) {
     struct tm tm;
     json_text(t, sizeof(t), title);
     json_text(d, sizeof(d), detail);
-    json_text(url, sizeof(url), icon);
+    /* The home screen, which draws it, sees no /data: the same file is under /user there. */
+    char seen[256];
+    snprintf(seen, sizeof(seen), "%s%s", strncmp(icon, "/data/", 6) ? "" : "/user", icon);
+    json_text(url, sizeof(url), seen);
     clock_gettime(CLOCK_REALTIME, &ts);
     gmtime_r(&ts.tv_sec, &tm);
     unsigned id = (unsigned)(ts.tv_sec % 100000) * 1000 + __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED) % 1000;
@@ -463,6 +466,36 @@ plat_find_named_thread(const char *name, int except) {
   return found;
 }
 
+/* As ShadowMountPlus finds its own copy (src/main.c, find_pid_by_name; GPL-3.0, drakmor): kern.proc.proc, one record
+   per process, its pid at byte 72 and its main thread's name at 447 in the console's kernel's layout, which isn't the
+   SDK's struct kinfo_proc (read by that, plat_find_named_thread finds nothing on 13.42). */
+int
+plat_find_payload(const char *name) {
+  enum { PID_AT = 72, NAME_AT = 447 };
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+  size_t len = 0;
+  if(sysctl(mib, 4, NULL, &len, NULL, 0) || !len) return -1;
+  len += len / 4;
+  char *buf = malloc(len);
+  if(!buf || sysctl(mib, 4, buf, &len, NULL, 0)) {
+    free(buf);
+    return -1;
+  }
+  int found = -1, self = getpid();
+  for(size_t at = 0; found < 0 && len - at >= sizeof(int);) {
+    int size, pid;
+    memcpy(&size, buf + at, sizeof(size));
+    if(size <= NAME_AT || (size_t)size > len - at) break;
+    memcpy(&pid, buf + at + PID_AT, sizeof(pid));
+    const char *td = buf + at + NAME_AT;
+    size_t room = (size_t)size - NAME_AT;
+    if(pid != self && strnlen(td, room) < room && !strcmp(td, name)) found = pid;
+    at += (size_t)size;
+  }
+  free(buf);
+  return found;
+}
+
 unsigned long long
 plat_process_start(int pid) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
@@ -510,6 +543,19 @@ int
 plat_shell_closing(void) {
   pthread_once(&shell_closing_once, shell_closing_lookup);
   return shell_closing_fn && shell_closing_fn();
+}
+
+
+static int (*power_state_fn)(void);
+static pthread_once_t power_state_once = PTHREAD_ONCE_INIT;
+static void power_state_lookup(void) {
+  power_state_fn = lookup("libSceSystemService.sprx", "sceSystemStateMgrGetCurrentState");
+}
+
+int
+plat_power_state(void) {
+  pthread_once(&power_state_once, power_state_lookup);
+  return power_state_fn ? power_state_fn() : -1;
 }
 
 

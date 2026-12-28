@@ -207,26 +207,38 @@ respond_error(int fd, int status, const char *msg) {
 /* One of the console's own pictures (an interface icon, a texture's preview): it may be kept for an hour (the
    console's own copy changes only with the firmware), and as an SVG it can never run anything, even opened on its
    own. */
-void
-respond_icon(int fd, const char *ctype, const void *body, size_t len) {
-  respond_icon_after(fd, ctype, NULL, 0, body, len);
-}
-
-void
-respond_icon_after(int fd, const char *ctype, const void *first, size_t first_len, const void *body, size_t len) {
+static void
+respond_picture(int fd, const char *ctype, const char *cache, const void *first, size_t first_len, const void *body, size_t len) {
   char head[384];
   int n = snprintf(head, sizeof(head),
                    "HTTP/1.1 200 OK\r\n"
                    "Content-Type: %s\r\n"
                    "Content-Length: %zu\r\n"
-                   "Cache-Control: private, max-age=3600\r\n"
-                   "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n"
+                   "Cache-Control: %s\r\n"
+                   "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:\r\n"
                    "X-Content-Type-Options: nosniff\r\n"
                    "Connection: close\r\n\r\n",
-                   ctype, first_len + len);
+                   ctype, first_len + len, cache);
   if(send_all(fd, head, n) || (first_len && send_all(fd, first, first_len))) return;
   send_all(fd, body, len);
 }
+
+void
+respond_icon(int fd, const char *ctype, const void *body, size_t len) {
+  respond_picture(fd, ctype, "private, max-age=3600", NULL, 0, body, len);
+}
+
+void
+respond_icon_after(int fd, const char *ctype, const void *first, size_t first_len, const void *body, size_t len) {
+  respond_picture(fd, ctype, "private, max-age=3600", first, first_len, body, len);
+}
+
+/* A theme's own icon: it changes with each picture chosen, so it is never kept. */
+void
+respond_theme_icon(int fd, const char *ctype, const void *body, size_t len) {
+  respond_picture(fd, ctype, "no-store", NULL, 0, body, len);
+}
+
 
 /* Whether the browser already has the response this version names: If-None-Match is one version, a list of them,
    or "*". */
@@ -476,6 +488,25 @@ header_value(const char *v, char *out, size_t size) {
   return 0;
 }
 
+/* A refused upload leaves most of its body unread, and closing a socket with unread data resets the connection: the
+   browser then loses the reason it was refused. Say there is nothing more to send, and read what is still coming,
+   for a few seconds at most (a lingering close). */
+#define DRAIN_SECONDS 3
+#define DRAIN_BYTES (64L * 1024 * 1024)
+static void
+drain_body(int fd, char *io) {
+  shutdown(fd, SHUT_WR);
+  struct timeval tv = {1, 0};
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  long long until = mono_seconds() + DRAIN_SECONDS;
+  for(long left = DRAIN_BYTES; left > 0 && mono_seconds() <= until;) {
+    ssize_t n = read(fd, io, IO_CHUNK);
+    if(n < 0 && errno == EINTR) continue;
+    if(n <= 0) break;
+    left -= n;
+  }
+}
+
 static void
 handle(worker_t *w, int fd) {
   char *buf = w->header;
@@ -524,7 +555,7 @@ handle(worker_t *w, int fd) {
     line += 2;
     if(!strncasecmp(line, "Content-Length:", 15)) req.content_length = atol(line + 15);
     else if(!strncasecmp(line, "X-PS5-Theme:", 12)) req.has_token = 1;
-    else if(!strncasecmp(line, "Host:", 5)) req.has_host = !header_value(line + 5, req.host, sizeof(req.host));
+    else if(!strncasecmp(line, "Host:", 5)) header_value(line + 5, req.host, sizeof(req.host)), req.has_host = 1;   /* too long: "", refused */
     else if(!strncasecmp(line, "Cookie:", 7)) header_value(line + 7, req.cookie, sizeof(req.cookie));
     else if(!strncasecmp(line, "User-Agent:", 11)) header_value(line + 11, req.ua, sizeof(req.ua));
     else if(!strncasecmp(line, "Accept-Encoding:", 16)) req.gzip_ok = accepts_gzip(line + 16);
@@ -542,6 +573,7 @@ handle(worker_t *w, int fd) {
 
   crumb(w->slot, "%s %s?%.200s", req.method, req.path, req.query);
   route(&req);
+  if(req.content_length > (long)req.body_len) drain_body(fd, w->io);
   crumb(w->slot, "idle");
 }
 

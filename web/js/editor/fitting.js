@@ -132,8 +132,9 @@ const SHOWS_WHEN = {
   fonts: ["After rest mode", "The home screen reads its fonts as it starts: apply, then put the console in rest mode and wake it."],
   appearance: ["After rest mode", "Shows once that look is chosen in Settings > System > Appearance > Appearance and Sound, after rest mode."],
   interface: ["After rest mode", "The interface reads these pictures as it starts: apply, then put the console in rest mode and wake it."],
-  tiles: ["Home row after rest mode", "The Game Library shows a new icon at once; the home row after rest mode."],
-  titles: ["Home row after rest mode", "The Game Library shows a new picture at once; the home row after rest mode."],
+  "control-center": ["After rest mode", "The interface reads these pictures as it starts: apply, then put the console in rest mode and wake it."],
+  tiles: ["After rest mode", "New tile icons show after rest mode: apply, then put the console in rest mode and wake it."],
+  titles: ["After rest mode", "New game and app pictures show after rest mode: apply, then put the console in rest mode and wake it."],
   music: ["After a game's music", "The home screen starts its music again only after another app's music has played: highlight a game with music, let it play, then go back."],
 };
 
@@ -166,16 +167,19 @@ function themePaneHtml(t) {
       <div class="field" id="originals-field">${originalsField()}</div>
     </section>
     <section class="panel cover-panel" id="cover-panel">${coverPanel(t)}</section>
-    <p class="note">Code and libraries${state.protectedCount ? ` (${plural(state.protectedCount, "system file")})` : ""} are never changed. Every file is checked when you add it and when the theme is applied.</p>`;
+    <p class="note">Nothing the console runs${state.protectedCount ? ` (${plural(state.protectedCount, "system file")})` : ""} is ever changed. Every file is checked when you add it and when the theme is applied.</p>`;
 }
 
 function renderAspect(asp) {
+  if (asp.id === "interface") renderAspect(aspectById("control-center"));   /* shows the same file's icons */
   const el = $(`#aspect-${asp.id}`);
   if (!el) { syncNav(asp.id); return; }
   const replaced = aspectReplaced(asp);
   const status = sectionStatus(asp.id);
   const confirming = state.confirming === asp.id;
   const canReset = asp.mode !== "music" && replaced > 0;
+  /* the Control Center's place (a controller's or keyboard's) stays on the picked icon through a redraw */
+  const held = asp.mode === "cc" && el.contains(document.activeElement);
   el.innerHTML = `
     <div class="aspect-head">
       <div class="text"><h2>${esc(asp.title)}</h2><div class="sub">${esc(asp.sub)}</div></div>
@@ -189,6 +193,7 @@ function renderAspect(asp) {
     <div class="aspect-body">${aspectBody(asp)}</div>`;
   paintLoads(el);
   syncNav(asp.id);
+  if (held) el.querySelector(`.cc-icon[data-id="${ccPart.sel}"]`)?.focus({ preventScroll: true });
   if (asp.mode === "music" && state.trim) setupTrim();
 }
 
@@ -301,6 +306,7 @@ function aspectBody(asp) {
   if (asp.mode === "music") return musicBody();
   if (!state.assets) return `<p class="note">The system asset list is not available yet.</p>`;
   if (asp.mode === "rco") { setTimeout(rcoLookup); return rcoBody(asp); }
+  if (asp.mode === "cc") return ccBody();
   if (asp.mode === "systiles") return tilesBody(asp);
   if (asp.mode === "titles") return titlesBody(asp);
   /* Sounds: the interface's own sounds follow the sound files */

@@ -453,6 +453,13 @@ static void qr_checks(const char *dir)
 
 static void svg_checks()
 {
+    // a theme's own icon: the PNG inside its SVG, only whole and only a PNG
+    const std::string icon = R"(<svg viewBox="0 0 64 64"><image width="64" xlink:href="data:image/png;base64,)";
+    CHECK(svg::embedded_png(icon + "iVBORw0KGgoAAAAN\"/></svg>") == std::string("\x89PNG\r\n\x1a\n\0\0\0\x0d", 12));
+    CHECK(!svg::embedded_png(icon + "iVBORw0KGgoAAAAN"));       // cut off
+    CHECK(!svg::embedded_png(icon + "iVBOR w0KGgo\"/></svg>")); // not base64
+    CHECK(!svg::embedded_png(icon + "R0lGODlhAQABAAAA\"/>"));   // not a PNG
+    CHECK(!svg::embedded_png(R"(<svg viewBox="0 0 8 8"><path d="M0 0"/></svg>)"));
     const auto pixel = [](const svg::Image &img, int x, int y, int c) { return img.rgba[(y * img.width + x) * 4 + c]; };
     // a square with a square hole (even-odd), half transparent, inside a group that sets the rule
     auto a = svg::rasterize(R"(<?xml version="1.0"?><!-- c --><svg viewBox="0 0 64 64"><title>t</title>)"
@@ -769,6 +776,11 @@ static void action_checks()
             result = "Old was not applied: it is for firmware 13.40. Choose another.";
             return http(200, "{\"ok\":true}");
         }
+        if (r.rfind("POST /api/apply?id=gone ", 0) == 0) // accepted, and nothing more is heard of it
+        {
+            applying_polls = 0; // (the last run's progress is over)
+            return http(200, "{\"ok\":true}");
+        }
         // the theme that is on already, applied again: the plugin runs for three polls, then says the same thing
         const bool under_way = applying_polls > 0 && applying_polls-- < 3;
         return http(200, status_json("2.01", applied, under_way ? running : "", under_way ? 40 : -1, result));
@@ -803,7 +815,7 @@ static void action_checks()
     }
     CHECK(link.view().activity->back().took_ms >= 0);
 
-    // ... and goes back when it refuses, with the reason in Activity and as a notice
+    // ... and goes back when it refuses, with the reason in the log and as a notice
     const unsigned before = link.view().notice_id;
     link.set_setting("starts", false, "When PS5 Themes starts: off");
     CHECK(link.view().settings->on("starts") == 0);
@@ -821,10 +833,11 @@ static void action_checks()
     CHECK(eventually([&] { return !link.view().busy; }));
     CHECK(link.view().access->mode == "network");
 
-    // storage: what was freed, in Activity
+    // storage: what was freed, in the log and as a notice that is not a failure
     link.want(Page::storage);
     link.clean_storage("Removed the copies for other firmware");
     CHECK(eventually([&] { return !link.view().busy && link.view().storage; }));
+    CHECK(!link.view().notice_trouble && link.view().notice == link.view().activity->back().detail);
     CHECK(link.view().activity->back().detail ==
           "Freed 1.2 GB. Some copies are in use and stay until the console restarts.");
 
@@ -850,7 +863,14 @@ static void action_checks()
     {
         const Entry &e = link.view().activity->back();
         CHECK(e.title == "Old was not applied: it is for firmware 13.40" && e.failed);
+        // the whole reason stays on screen, not its first sentence
+        CHECK(link.view().notice_trouble && link.view().notice == "Old was not applied: it is for firmware 13.40. Choose another.");
     }
+
+    // applied again with the same refusal: the result doesn't change, so none of it is shown as this run's
+    CHECK(link.apply("gone", "Gone"));
+    CHECK(eventually([&] { return !link.view().applying && !link.view().activity->back().pending; }, 8000));
+    CHECK(link.view().notice == "Gone: PS5 Themes didn't report on it. Settings, Log says what it did.");
 
     link.note("Not applied: Old is for firmware 13.40", "This console runs 13.42.", true);
     CHECK(link.view().activity->back().failed && link.view().activity->back().detail == "This console runs 13.42.");

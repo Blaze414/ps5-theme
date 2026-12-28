@@ -17,7 +17,7 @@ const SETTINGS = [
   ["notifications", "Notifications", "What the console says, and when"],
   ["devices", "Devices", "Who can open this manager"],
   ["storage", "Storage", "What the plugin keeps on the console"],
-  ["log", "Log", "What the plugin did"],
+  ["log", "Log", "Recent activity"],
   ["about", "About", "Version, firmware and address"],
 ];
 const NOTICES = [
@@ -56,7 +56,8 @@ async function renderSettings() {
     await loadLog();
   } else {
     if (!state.access) state.access = await api("GET", "/api/access").catch(() => null);
-    if (body.isConnected) renderAbout(body);
+    const prefs = await api("GET", "/api/settings").catch(() => null);
+    if (body.isConnected) renderAbout(body, prefs);
   }
 }
 
@@ -125,7 +126,7 @@ async function storageClean(btn) {
 }
 
 /* What a report about the console needs: the plugin's version, the firmware, where the manager is, the room left. */
-function renderAbout(body) {
+function renderAbout(body, prefs) {
   const s = state.status, a = state.access;
   const rows = [
     ["PS5 Themes", s.version],
@@ -135,7 +136,9 @@ function renderAbout(body) {
     ["Applied theme", s.applied ? (themeById(s.applied) || { name: s.applied }).name : "No theme"],
     ["Who can open the manager", a ? (ACCESS_MODES.find(m => m[0] === a.mode) || [0, a.mode])[1] : "…"],
   ];
-  body.innerHTML = `<dl class="facts">${rows.map(([k, v, small]) => `<div><dt>${esc(k)}${small ? `<small>${esc(small)}</small>` : ""}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
+  body.innerHTML = `<dl class="facts">${rows.map(([k, v, small]) => `<div><dt>${esc(k)}${small ? `<small>${esc(small)}</small>` : ""}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` + (prefs ? `<div class="choices" style="margin-top:20px">
+    <button type="button" class="choice" role="switch" aria-checked="${!!prefs.updates}" data-act="pref" data-v="updates">
+      <span><b>Check for updates automatically</b><small>Asks GitHub when the Themes App opens, at most once a day. Also covers the app's first install.</small></span><i class="switch"></i></button></div>` : "");
 }
 
 /* The whole log to the clipboard. The manager is plain http on the console, where browsers keep the clipboard API

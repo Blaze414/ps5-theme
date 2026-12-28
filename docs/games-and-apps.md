@@ -22,9 +22,10 @@ background and logo in a theme.
    exactly the console's format into every file that holds that picture. The
    message says how many files were changed.
 5. Do the same for other games, then press **Save** and **Apply**.
-6. The Game Library and the backgrounds show the new pictures straight away.
-   For the icons on the home screen, **put the console in rest mode and wake
-   it**; the notification after applying says so too. After a console
+6. **Put the console in rest mode and wake it** to see the new pictures, on
+   the home screen, in the Game Library and as backgrounds; the notification
+   after applying says so too. They, and a theme's font, go into the home
+   screen only as it starts, never into one that is already running. After a console
    restart it's the same: the home row picks the icons up after the first
    rest mode.
 
@@ -116,10 +117,18 @@ The [manager tour](manager.md#games-and-apps) has the details.
   icon** or **Change background** on a tile. Not sure which tile is which?
   **Number tile icons** turns each icon into the number shown in front of its
   name.
-- **Interface icons** (search, settings, the Control Center and more):
+- **Control Center icons**: open **Control Center**. Pick an icon (home,
+  switcher, notifications, game base, music, downloads, sound, microphone,
+  controller, power), then **Choose picture**; there is nothing to look up.
+  The drawing shows the picked icon in its place. **Use the console's** puts
+  one icon back. The microphone and the sound have a second picture each for
+  when they're muted (the muted sound one is not yet confirmed on a console).
+  Apply the theme, then use rest mode. The panel behind the icons and its
+  colours are part of **Appearance themes**.
+- **Other interface icons** (search, settings and more):
   open **Interface icons**, type a picture's name (search, settings,
   power and so on) in the lookup box, then choose an image. To find a
-  picture by sight, use **Number vector icons**: apply the theme, use rest
+  picture by sight, use **Number icons**: apply the theme, use rest
   mode, then type the number you see into the lookup box.
 - **Fonts**: in **Fonts**, replace the text fonts the home screen and Settings
   use. **Use one font for all Latin interface text** changes the Latin text

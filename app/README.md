@@ -4,32 +4,33 @@
 
 # Themes App
 
-Choose and apply a theme with the controller, on the console, with no phone and no browser. Version 1.10, title
+Choose and apply a theme with the controller, on the console, with no phone and no browser. Version 1.13, title
 PPSA97103, built on [ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui) (the kit Streambert
-Native runs on). It needs PS5 Themes 2.01 or newer, and carries 2.05, which it starts when none is running. To install it, see
+Native runs on). It needs PS5 Themes 2.01 or newer, and carries 2.13, which it starts when none is running. To install it, see
 [Themes App](../README.md#themes-app) in the main README.
 
 ![The Themes page: your themes in a row, the one in focus behind them, and a code that opens it in the manager on a phone](../docs/screenshots/app-themes.jpg)
 
-Three pages, on L1 and R1:
+Two pages, on L1 and R1:
 
 - **Themes.** Your themes in a row, the focused one's picture behind it, Cross to apply. Beside it, a code to
   scan with a phone: it opens that theme in the web manager (or a new theme, on No theme). Triangle shows the
   theme full screen, on the home screen and in the Control Center (L1, R1), drawn by the app itself as the web
   manager draws it: your games and apps in the order you played them, the console's own pictures, icons and
   profile picture, the theme's pictures and font, the console's time. With PS5 Themes 2.03; with 2.02, the pictures
-  the web manager kept (the Control Center's since 2.02).
-- **Activity.** Everything the app did since it opened, newest first, and what came of each: how long it took,
-  what the plugin said, why it didn't work.
+  the web manager kept (the Control Center's since 2.02). The Control Center's icons are the theme's own where it
+  changes them (with PS5 Themes 2.13).
+  When something fails, the reason stays at the bottom of this page until you dismiss it (Square) or apply a
+  theme (since 1.13; an Activity page listed everything before).
 - **Settings.** The web manager's settings, from the console: notifications, who can open the manager, storage,
   the plugin's log, updates from GitHub and versions; and the app's own, its background music (Sound).
 
-| Applying | Activity | Settings |
-|---|---|---|
-| ![A theme being applied: what the console is doing, and how far it has got](../docs/screenshots/app-applying.jpg) | ![Activity: each thing the app did, newest first, with what came of it](../docs/screenshots/app-activity.jpg) | ![Settings, Sound: the app's background music, on](../docs/screenshots/app-settings-sound.jpg) |
+| Applying | Settings |
+|---|---|
+| ![A theme being applied: what the console is doing, and how far it has got](../docs/screenshots/app-applying.jpg) | ![Settings, Sound: the app's background music, on](../docs/screenshots/app-settings-sound.jpg) |
 
-These screens are drawn on a computer by `build.sh shots`, with a made-up address and device, plain discs in place
-of the console's button icons, and Inter in place of the console's font.
+These screens are drawn on a computer by `build.sh shots`, with a made-up address and device, the kit's own button
+pictures in place of the console's, and Inter in place of the console's font.
 
 Its buttons are the console's own icons, read from the plugin. Its interface sounds are Kenney's Interface Sounds
 (CC0, [kenney.nl](https://kenney.nl)), and its move sound is Universfield's "UI Interface 03". Its background music is
@@ -66,11 +67,11 @@ over from it until the console restarts.
 |---|---|
 | `src/themes/json.cpp` | A small, strict JSON reader for the plugin's answers |
 | `src/themes/plugin.cpp` | One request to the plugin (`ask`), and reading its status |
-| `src/themes/link.cpp` | The thread that talks to the plugin: its answers, actions and the Activity list |
+| `src/themes/link.cpp` | The thread that talks to the plugin: its answers, actions and what came of them (also sent to the console's log) |
 | `src/themes/starter.cpp` | Starts the app's copy of the plugin: checks its SHA-256, hands it to the payload loader |
 | `src/themes/qr.cpp` | QR codes (byte mode, versions 1 to 10) |
 | `src/themes/svg.cpp` | Draws the console's button icons (the few shapes they use) |
-| `src/screen/screen.cpp` | The three pages and what the buttons do on them |
+| `src/screen/screen.cpp` | The two pages and what the buttons do on them |
 | `src/main.cpp` | The console's side: display, controller, sounds and music, the music setting, the console's log |
 | `tests/core_check.cpp` | Checks for `src/themes`, against a stand-in plugin; QR codes are read back with zbar |
 | `host/shots.cpp` | Draws the pages on the PC, from answers saved from the plugin |
@@ -89,9 +90,10 @@ carries the plugin this repository builds (`../build/ps5-theme.elf`, from `./bui
 `PLUGIN_ELF` names. It needs the two sounds that aren't in the repository first (see
 [Sounds and music](#sounds-and-music)).
 `out/plain/eboot.bin` is the same program unsigned, for `tools/check_imports.py`.
-For a release on GitHub, `out/Themes-App-<version>-install.zip` is the whole folder, for a first install, and
-`out/PS5ThemesApp-<version>.zip` is the app's update: `PPSA97103/eboot.bin` and `PPSA97103/assets/`, which is all an
-update replaces (PS5 Themes never writes the app's `sce_sys` or `sce_module`).
+For a release on GitHub, `out/Themes-App-<version>-install.zip` is the whole folder, for a first install (PS5 Themes
+2.07 or newer installs it by itself where ShadowMountPlus runs, once), and `out/PS5ThemesApp-<version>.zip` is the
+app's update: `PPSA97103/eboot.bin` and `PPSA97103/assets/`, which is all an update replaces (an update never writes
+the app's `sce_sys` or `sce_module`).
 
 ```bash
 ./build.sh check
@@ -157,8 +159,7 @@ required, but not to be handed out on their own. The release's app carries them;
 - A plugin the app started runs until the console restarts, like one started from a payload loader. To
   have the theme back right after a restart, keep starting PS5 Themes the way you do now (etaHEN's plugins folder
   or Payload Manager); the app only covers for it when it isn't running.
-- Activity starts empty each time the app opens; the plugin's own log (Settings, Log) keeps the longer story.
-- Times in Activity are relative ("2 min ago"): the console's C library has no local time.
+- The app keeps no history of its own: the plugin's log (Settings, Log) does.
 - The preview is drawn at 1920 x 1080 like the app: pixel for pixel on a 1080p TV, scaled up on a 4K one, where the
   console's own screen is drawn at 4K.
 - The app's own text is the console's SST (Roman and Medium, read from `/preinst/common/font` when it opens), with
@@ -190,7 +191,7 @@ The reasons, the problems met and how it is checked are in the main documentatio
   [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) and Sean Barrett's
   [stb](https://github.com/nothings/stb) (stb_truetype and stb_image) it brings.
 - [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus), by drakmor: installs the app from
-  `/data/homebrew`.
+  `/data/homebrew`. PS5 Themes finds it running the way it finds its own copy (its `find_pid_by_name`).
 - etaHEN, by LightningMods and its contributors ([GronedWaffel's unified build](https://github.com/GronedWaffel/etahen-11.00-13.60)),
   and its ELF loader on port 9021, through which the app starts the plugin.
 - Updates: modelled on [PS5SX2](https://github.com/Swordpdf/PS5SX2)'s updater, by Swordpdf (GPL-3.0); downloaded by

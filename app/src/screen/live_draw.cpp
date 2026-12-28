@@ -52,7 +52,7 @@ constexpr std::uint32_t kBackdropArgb = 0xff020408, kCardArgb = 0xa3020408; // 1
 constexpr float kTopPieceW = 980.0f, kBottomPieceW = 2560.0f;
 // The row of icons, left to right (web: CC_ROW): an empty name is the profile picture; * a notification not seen.
 constexpr const char *kCcRow[] = {"iconid_home",  "iconid_switcher", "*iconid_notification", "iconid_game_base",
-                                  "iconid_music", "iconid_download", "iconid_sound_speaking", "iconid_mic_mute",
+                                  "iconid_music", "iconid_download", "iconid_sound_speaking", "iconid_mic",
                                   "iconid_game_controller_1", "", "iconid_power"};
 
 gfx::Color rgb(std::uint32_t hex, float a = 1.0f)
@@ -137,6 +137,13 @@ ui::FontRef Screen::live_font() const
     return live_font_texture_ != 0 ? ui::FontRef{live_font_.get(), live_font_texture_} : fonts_.regular;
 }
 
+std::string Screen::cc_icon(const char *name) const
+{
+    const std::string &own = live_scene_->scene.cc_icons;
+    const bool served = view_.snapshot && themes::version_number(view_.snapshot->version) >= 213;
+    return (own.empty() || !served ? std::string("/api/ui-icon?id=") : own) + name;
+}
+
 // Every picture the scene shows, the ones that make it first.
 void Screen::live_wanted(std::vector<gfx::ArtworkRequest> &wanted) const
 {
@@ -150,7 +157,7 @@ void Screen::live_wanted(std::vector<gfx::ArtworkRequest> &wanted) const
         all.push_back(tile.icon);
     for (const char *icon : kCcRow)
         if (*icon)
-            all.push_back(std::string("/api/ui-icon?id=") + (icon[0] == '*' ? icon + 1 : icon));
+            all.push_back(cc_icon(icon[0] == '*' ? icon + 1 : icon));
     for (const std::string &a : all)
         if (!a.empty() && std::none_of(wanted.begin(), wanted.end(), [&](const gfx::ArtworkRequest &r) { return r.path == a; }))
             wanted.push_back({artwork_id(a), a});
@@ -339,7 +346,7 @@ void Screen::draw_live(gfx::DrawList &list) const
             continue;
         }
         const bool dot = icon[0] == '*';
-        const gfx::Artwork art = live_picture(std::string("/api/ui-icon?id=") + (dot ? icon + 1 : icon));
+        const gfx::Artwork art = live_picture(cc_icon(dot ? icon + 1 : icon));
         if (art.status != gfx::ArtworkStatus::ready)
             continue;
         list.image(art.texture, {x - kIconSize / 2, kIconRowY - kIconSize / 2, kIconSize, kIconSize}, gfx::kFullUv,

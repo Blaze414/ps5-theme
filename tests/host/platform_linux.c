@@ -476,6 +476,20 @@ plat_shell_closing(void) {
 }
 
 
+/* The number in the file PS5THEME_TEST_POWER_STATE names; awake without one. */
+int
+plat_power_state(void) {
+  const char *name = getenv("PS5THEME_TEST_POWER_STATE");
+  FILE *f = name ? fopen(name, "r") : NULL;
+  int state = PLAT_AWAKE;
+  if(f) {
+    if(fscanf(f, "%d", &state) != 1) state = -1;
+    fclose(f);
+  }
+  return state;
+}
+
+
 /* Is mount point `outer` the folder `on`, or one holding it? */
 static int
 holds(const char *outer, const char *on) {
@@ -685,6 +699,21 @@ plat_dump_mounts(FILE *out) {
   fclose(f);
 }
 
+
+/* The payloads "running": their names, one a line, in the file PS5THEME_TEST_PAYLOADS names. */
+int
+plat_find_payload(const char *name) {
+  const char *list = getenv("PS5THEME_TEST_PAYLOADS");
+  FILE *f = list ? fopen(list, "r") : NULL;
+  char line[128];
+  int found = -1;
+  while(f && found < 0 && fgets(line, sizeof(line), f)) {
+    line[strcspn(line, "\r\n")] = 0;
+    if(!strcmp(line, name)) found = 4242;
+  }
+  if(f) fclose(f);
+  return found;
+}
 
 int
 plat_register_tile(const char *title_id) {

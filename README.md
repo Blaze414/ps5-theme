@@ -20,7 +20,7 @@ the plugin stops, and the plugin puts your theme back each time etaHEN starts.
 
 ![The theme library](docs/screenshots/library.png)
 
-Version 2.06. Themes App 1.10. Developed and tested on a PS5 with firmware
+Version 2.17. Themes App 1.13. Developed and tested on a PS5 with firmware
 13.42, both with etaHEN 2.5B (unified build) and on its own from PS5 Payload
 Manager.
 
@@ -54,8 +54,10 @@ Manager.
 
 ## What it does
 
-- **Themes tile and web manager.** A **Themes** tile on the home screen opens
-  the manager in the console's browser. The same manager works from any
+- **On the home screen, and a web manager.** Where
+  [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) runs, the
+  plugin installs the **Themes App** by itself; without it, or until the app
+  is installed, a **Themes** tile opens the manager in the console's browser. The same manager works from any
   phone or computer on your network at `http://<console-ip>:8095`, once you
   have allowed it with a code the console shows (see
   [Settings › Devices](docs/manager.md#devices)).
@@ -174,19 +176,25 @@ tile, and shows a notification with the address to open from a phone or
 computer.
 
 **Updating:** copy the new `.plugin` file over the old one in
-`/data/etaHEN/plugins/`. Within about 20 seconds the running plugin finds it,
-starts it through etaHEN's ELF loader and hands over to it. Your theme stays
-on the screen the whole time, and no Toolbox or restart is needed, which
-matters after rest mode, when etaHEN's Toolbox is often gone. An open manager
-page reloads itself with the new version. (This works from 1.23 on: to get
-1.23 itself from an older version, restart the console once.) A newer
+`/data/etaHEN/plugins/`. The console says "PS5 Themes update ready": put it in
+rest mode and wake it, and about 20 seconds later the new version takes over.
+Your theme stays on. Restarting the console finishes the update too. An open
+manager page reloads itself with the new version. (From 2.10, 2.11 or 2.12,
+restart the console once: those don't update after rest mode.) A newer
 `ps5-theme.elf` or `.plugin` in `/data/ps5-theme/update/` works the same way,
-with or without etaHEN. Once the new version runs, it also takes the place of
+with or without etaHEN. Once the new version has run for 2 minutes (since 2.15), it also takes the place of
 the older copies installed in etaHEN's plugin folder and PS5 Payload
 Manager's payload folders, so the next start runs the new version too, and
 then the file in the update folder is removed (since 1.62). An older
 `ps5-theme-stop.elf` there is replaced with the one of the new version too
 (since 1.93), so the two always match.
+
+**If an update goes wrong** (since 2.15): a damaged or incomplete file is never
+started. A new version that stops within its first 2 minutes, or takes the
+console down, isn't started again by itself: after a restart the version you
+had comes back and says so. That needs the older version still in place where
+your loader starts it, so put updates in `/data/ps5-theme/update/` rather than
+over the old file. To give the new version another try, copy it there again.
 
 **Updating from the app** (since 2.03): Settings, Software Update, in the
 Themes App looks at the newest release on GitHub and installs it: the app
@@ -229,7 +237,7 @@ release has both files, which contain the same program:
 - **Or start it by hand:** put `ps5-theme.elf` in a folder under
   `/data/pldmgr/payloads/` (or import it from USB) and launch it from the
   manager. It then does everything it does under etaHEN: the web manager,
-  the Themes tile, and putting the selected theme back.
+  the Themes App or tile, and putting the selected theme back.
 - **Start it after every jailbreak:** add it to the manager's autoload list.
 - **Update it:** put the newer `ps5-theme.elf` in `/data/ps5-theme/update/`
   (or replace the installed one). Within about 20 seconds the running copy
@@ -237,7 +245,7 @@ release has both files, which contain the same program:
   theme on the screen. The new version then takes the place of the copy
   Payload Manager starts (`/data/pldmgr/payloads/local/ps5-theme/` on newer
   versions of Payload Manager), so autoload starts the new version next
-  time. Every build carries its version inside the program, which is how a
+  time; copies in `/data/OnionHEN/payloads/` are brought up to date too. Every build carries its version inside the program, which is how a
   plain `.elf` is recognised.
 
 **Keeping both as a backup:** you can set up `ps5-theme.elf` in Payload
@@ -256,13 +264,12 @@ what happened.
 
 ![The Themes App: your themes in a row, the one in focus behind them, and a code that opens it in the manager on a phone](docs/screenshots/app-themes.jpg)
 
-An app on the home screen for your themes, used with the controller. Three
+An app on the home screen for your themes, used with the controller. Two
 pages, on L1 and R1:
 
 - **Themes:** your themes in a row. Cross applies the one in focus;
   Triangle shows it full screen first, on the home screen and in the Control
   Center. The code beside it opens that theme in the manager on your phone.
-- **Activity:** what the app did since it opened, and what came of each.
 - **Settings:** the manager's notifications, who can open it, storage, the
   plugin's log, updates from GitHub, and the app's background music.
 
@@ -270,28 +277,34 @@ It talks only to the plugin, on the console itself, so it works with the
 internet off. When the plugin isn't running, the app starts the copy it
 carries.
 
-**Install** (needs [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus),
-which adds the apps in `/data/homebrew/` to the home screen; tested with
-1.7beta12):
+**Install.** It needs [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus),
+which adds the apps in `/data/homebrew/` to the home screen (tested with
+1.7beta12). Where it runs, PS5 Themes (2.07 or newer) installs the app by
+itself the first time it starts: it downloads `Themes-App-<version>-install.zip`
+from the newest release, checked as its updates are, and the **Themes App**
+tile shows on the home screen within about 15 seconds. It does this once: an
+app you delete isn't put back. Without ShadowMountPlus, or while the app isn't
+there (offline, with its automatic updates turned off, or deleted), the
+**Themes** tile opens the manager instead. To install the app by hand:
 
 1. Unzip `Themes-App-<version>-install.zip` from the release.
 2. Copy its `PPSA97103` folder to `/data/homebrew/` on the console.
-3. The **Themes App** tile shows on the home screen within about 15 seconds.
 
 **Updating:** in the app, Settings, Software Update. Or copy the new
 `PPSA97103` folder over the old one.
 
-| Activity | Settings |
+| Applying | Settings |
 |---|---|
-| ![Activity: each thing the app did, newest first, with what came of it](docs/screenshots/app-activity.jpg) | ![Settings, Sound: the app's background music, on](docs/screenshots/app-settings-sound.jpg) |
+| ![A theme being applied: what the console is doing, and how far it has got](docs/screenshots/app-applying.jpg) | ![Settings, Sound: the app's background music, on](docs/screenshots/app-settings-sound.jpg) |
 
 How it is built and what it may do: [`app/README.md`](app/README.md).
 
 ## Your first theme
 
-1. Open the **Themes** tile, or `http://<console-ip>:8095` on a phone or
-   computer. The first time on a phone or computer, press **Show a code on
-   the console** and type the six digits the console shows.
+1. Open `http://<console-ip>:8095` on a phone or computer, or the
+   **Themes** tile where there is one. The first time on a phone or
+   computer, press **Show a code on the console** and type the six digits
+   the console shows.
 2. Press **New theme**, give it a name, keep **Nothing yet** and press **Create**.
 3. Its edit page opens. Choose **Background** in the list and drop in a
    picture. Add home music, icons or sounds the same way. The guides to
@@ -435,7 +448,8 @@ openness and the time they gave freely, none of this would exist.
   by juma-sayeh and **[onionHEN](https://github.com/aydencharles/onionHEN)**
   by aydencharles, whose home-screen app registration and navigation work
   etaHEN's Toolbox card builds on, and through it the Themes tile.
-  ShadowMountPlus is also what installs the Themes App.
+  ShadowMountPlus is also what installs the Themes App, and the plugin finds
+  it running the way it finds its own copy (its `find_pid_by_name`, GPL-3.0).
 - **[ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader)**
   by itsPLK, which showed that a home-screen app can open a page served by a
   payload on the console itself.

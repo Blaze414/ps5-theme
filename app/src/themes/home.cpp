@@ -392,6 +392,9 @@ Scene scene(const std::string &id, const sqlite::HomeRows &rows, const Index &ix
             const std::string &look)
 {
     Scene s;
+    const std::string rco = "/system_ex/vsh_asset/Sce.PlayStation.PUI_UI3.rco";
+    if (files.has(rco)) // (its change time: a new icon is fetched anew)
+        s.cc_icons = "/api/theme/ui-icon?id=" + q(id) + "&v=" + std::to_string(files.time.at(rco)) + "&icon=";
     // Where the picture looks (web: homeCardView): the tile whose background the theme changes, or one showing the
     // default background when that is the one it changes (a console tile showing a theme picture first), else the
     // game played last.

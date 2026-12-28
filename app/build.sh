@@ -40,7 +40,7 @@ if [[ ${1:-} == shots ]]; then
     ${SHOTS_AT:+-e SHOTS_AT="$SHOTS_AT"} \
     ${SHOTS_SST:+-v "$(cd "$SHOTS_SST" && pwd):/sst:ro" -e SHOTS_SST=/sst} \
     -v ps5themes-native-kit:/kit:ro -v ps5themes-native-ccache:/root/.cache/ccache \
-    -v "$here/src:/app:ro" -v "$here/host:/host:ro" -v "$answers:/answers:ro" -v "$shots:/shots" \
+    -v "$here/src:/app:ro" -v "$here/../src:/plugin:ro" -v "$here/host:/host:ro" -v "$answers:/answers:ro" -v "$shots:/shots" \
     -v "$here/out/$title:/built:ro" \
     ps5themes-native-build bash /host/shots.sh
 fi
@@ -65,7 +65,7 @@ plugin_elf="$(cd "$(dirname "$plugin_elf")" && pwd)/$(basename "$plugin_elf")"
 mkdir -p "$here/out"
 docker run --rm --platform linux/amd64 -e KIT_COMMIT="$kit_commit" -e TITLE="$title" \
   -v ps5themes-native-kit:/kit -v ps5themes-native-ccache:/root/.cache/ccache -v "$here/out:/out" \
-  -v "$here/src:/app:ro" -v "$here/assets:/assets:ro" -v "$plugin_elf:/payload.elf:ro" \
+  -v "$here/src:/app:ro" -v "$here/../src:/plugin:ro" -v "$here/assets:/assets:ro" -v "$plugin_elf:/payload.elf:ro" \
   ps5themes-native-build bash -euo pipefail -c '
     if [ ! -d /kit/hui/.git ]; then git clone -q https://github.com/BlackBearRevived/ps5-homebrew-ui /kit/hui; fi
     cd /kit/hui
@@ -73,6 +73,7 @@ docker run --rm --platform linux/amd64 -e KIT_COMMIT="$kit_commit" -e TITLE="$ti
     git checkout -q --force "$KIT_COMMIT" && git clean -qfdx -e .deps
     cp /app/main.cpp src/main.cpp
     cp -r /app/themes /app/screen src/
+    cp /plugin/font.c /plugin/media.h src/screen/
     payload_sha=$(sha256sum /payload.elf | cut -c1-64)
     payload_version=$(grep -aom1 "PS5THEME-VERSION:[0-9]\.[0-9][0-9]:" /payload.elf | sed "s/.*:\([0-9]\)\.\([0-9][0-9]\):/\1\2/")
     [[ ${#payload_version} == 3 ]] || { echo "/payload.elf is not a build of ps5-theme"; exit 1; }
@@ -127,7 +128,7 @@ docker run --rm --platform linux/amd64 -e KIT_COMMIT="$kit_commit" -e TITLE="$ti
   '
 # The app's update, as a ps5-theme release carries it (PS5 Themes' src/software.c): only what an update replaces.
 app_version=$(sed -n 's/.*kAppVersion = "\([0-9.]*\)".*/\1/p' "$here/src/screen/screen.hpp")
-# And the whole folder, for a first install; its name isn't one the updater takes.
+# And the whole folder, for a first install: PS5 Themes 2.07 or newer installs it by itself where ShadowMountPlus runs.
 rm -f "$here/out/PS5ThemesApp-"*.zip "$here/out/Themes-App-"*.zip
 (cd "$here/out" && zip -qrX "PS5ThemesApp-$app_version.zip" "$title/eboot.bin" "$title/assets" &&
   zip -qrX "Themes-App-$app_version-install.zip" "$title")

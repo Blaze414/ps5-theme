@@ -155,6 +155,10 @@ document.addEventListener("click", async e => {
     case "pl-seam": return playPlaylist(true);
     case "rco-number": return numberPictures(el.dataset.path, el.dataset.vector === "1");
     case "rco-retry": return rcoRetry();
+    case "cc-sel": return ccSelect(el.dataset.id);
+    case "cc-pick": return ccPick(el.dataset.id);
+    case "cc-reset": return ccReset(el.dataset.id);
+    case "cc-art": apView.view = "cc"; location.hash = sectionHref("appearance"); return;
     case "rco-reset": await resetAssets([{ path: el.dataset.path }]); return renderAspect(aspectById("interface"));
     case "rco-pick": {
       const file = await pickFile("image/*,.svg");
@@ -448,6 +452,7 @@ document.addEventListener("change", async e => {
       await refreshStatus();
       const h = $("#edit-name");
       if (h) h.textContent = t.value.trim();
+      document.querySelectorAll(".list-back").forEach(a => { a.textContent = t.value.trim(); });   // (the phone's back link carries the name)
       document.title = `${t.value.trim()} · PS5 Themes`;
       toast("Name saved.", "ok");
     }

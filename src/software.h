@@ -14,6 +14,14 @@ int  software_check(int automatic, char *why, size_t whylen);
 /* Download and put in place what is newer: the app first (`app` its version, "" for none: it must be open, and be
    closed once this answers), then this plugin, which then hands over to the new copy. 0 when started. */
 int  software_install(const char *app, char *why, size_t whylen);
+/* The Themes App's first install, where ShadowMountPlus puts APP_HOME on the home screen: the whole folder from the
+   newest release's Themes-App-<version>-install.zip, written beside and moved into place by one rename. Once: after
+   it, or with the app there already, never again, so an app deleted stays deleted. Not with looking for updates
+   turned off, nor while the system has it installed from elsewhere. 0 when done or not needed (the app in
+   APP_FOLDER), 1 to try again later (offline, a download that failed), 2 in a few seconds (a look for updates under
+   way), -1 not this time (the release has no app to install, its zip or the install was refused, looking is off, the
+   app was deleted after its install, or it is installed from elsewhere). */
+int  software_first_app(char *why, size_t whylen);
 /* At start: an update of the app cut off (the console turned off) is finished, or a half-downloaded one removed. */
 void software_resume(void);
 

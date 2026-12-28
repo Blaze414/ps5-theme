@@ -267,7 +267,7 @@ void App::open()
             launch.problem = "The payload loader stopped taking PS5 Themes part way. Try again.";
         return launch;
     };
-    // What the player sees in Activity goes to the console's log too.
+    // Everything the app does, and what came of it, goes to the console's log.
     link_.on_done = [](const themes::Entry &e)
     {
         logger.line("[THM] %s%s%s%s", e.failed ? "failed: " : "", e.title.c_str(), e.detail.empty() ? "" : " | ",

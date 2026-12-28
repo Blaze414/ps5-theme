@@ -50,15 +50,21 @@ SYSA = "/system/vsh_asset"                # the Appearance themes' textures and 
 LOG = f"{BASE}/logs/log.txt"
 ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0:halt_on_error=1:abort_on_error=0",
            UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1",
+           PS5THEME_TEST_UPDATE_WHILE_RUNNING="1",         # (the older tests of updates; t_running_copy_updates_after_rest drops it)
            PS5THEME_TEST_FAIL_VERIFY="/tmp/fail-verify",   # holds a mount point whose overlay then fails its check
            PS5THEME_TEST_FREE_BYTES="/tmp/free-bytes",     # while it exists: the free space the plugin is told of
-           PS5THEME_TEST_SHELL_CLOSING="/tmp/shell-closing",  # while it exists: the system closing the home screen
+           PS5THEME_TEST_SHELL_CLOSING="/tmp/shell-closing",
+           PS5THEME_TEST_POWER_STATE="/tmp/power-state",  # while it exists: the system closing the home screen
+           PS5THEME_TEST_PROOF_S="0",                      # an update counts as working as soon as it answers
            PS5THEME_TEST_CALLED_OFF_MS="1500",             # and clear this long after, the rest was called off
+           PS5THEME_TEST_BOOT_YOUNG_MS="0",                # (the rig's console has been up for days)
+           PS5THEME_TEST_HOME_STARTING_MS="99999999",      # a home screen found after none stays "starting"
            PS5THEME_TEST_AUTOSTYLE_POLL="1",               # the icon styler looks every second instead of every minute
            PS5THEME_TEST_AUTOSTYLE_SETTLE="300",           # and takes a title as installed after 5 minutes unchanged
            PS5THEME_TEST_CA="/tmp/gh/ca.pem",              # the stand-in GitHub's certificate authority, besides Mozilla's
            PS5THEME_TEST_RELEASES="https://localhost:8443/repos/latest",   # its record of the newest release
            PS5THEME_TEST_DOWNLOADS="https://localhost:8443/download/",     # where it says a release's files are
+           PS5THEME_TEST_PAYLOADS="/tmp/payloads-running",  # payloads "running" (ShadowMountPlus), a name a line
            PS5THEME_TEST_APP_OPEN="/data/homebrew/PPSA97103")  # Themes App runs from there while /tmp/ps5-theme-app-open is
 
 
@@ -614,7 +620,7 @@ S = {}  # shared state between ordered tests
 
 def t_startup():
     s = status()
-    assert s["fw"] == "13.42" and s["version"] == "2.06" and s["themes"] == [], s
+    assert s["fw"] == "13.42" and s["version"] == "2.17" and s["themes"] == [], s
     listing = open(f"{BASE}/dump/assets-v2-13.42.txt").read()
     assert f"{VSH}/bg_hub_default.dds.zst" in listing
     assert f"{HOME}/bg.png" in listing and "/mnt/rnps/apps/NPXS40099/a.png" in listing
@@ -625,7 +631,9 @@ def t_startup():
     assert "starting" in log_text()
     notes = open("/tmp/notifications.txt").read()
     # One notification as it starts, as etaHEN's own: its icon (written beside the plugin's files), a line, a second.
-    assert "PS5 Themes is ready: Open the Themes tile, or " in notes and "[no icon]" not in notes and "starting" not in notes, notes
+    used = call("GET", "/api/status")[1]
+    assert used["cpu_ms"] >= 0 and used["mem_peak_kb"] > 1000, used   # what the plugin itself has cost
+    assert "PS5 Themes is ready: Open Themes on the home screen, or " in notes and "[no icon]" not in notes and "starting" not in notes, notes
     assert open(f"{BASE}/icon.png", "rb").read() == open("assets/icon0.png", "rb").read()
 
 
@@ -899,6 +907,45 @@ def reboot_console():
             os.rename(on + ".ps5theme-under", on)
         else:
             subprocess.run(["umount", on], check=True)
+
+
+def t_stock_copy_follows_the_system_folder():
+    """A HEN's own file in a system folder (OnionHEN's logo, in vsh_asset): the theme shows the one there now, not the one
+    of a HEN used before, and an unchanged folder still costs nothing (2.16)."""
+    mirror, logo, was = f"{BASE}/stock/13.42{HOME}", f"{HOME}/hen.png", time.time() - 9000
+
+    def around(change):
+        """What `change` does to the uncovered folder, then the theme again: the log since, and the stages reused."""
+        assert call("POST", "/api/apply", {"id": "none"})[0] == 200
+        wait_applied("")
+        assert not mounts_on(HOME)
+        mark = len(log_text())
+        change()
+        apply_and_wait("night")
+        assert mounts_on(HOME) and crc_file(f"{HOME}/bg.png") == zlib.crc32(S["bg"])
+        assert crc_file(f"{mirror}/bg.png") == S["stock_bg"], "stock copy taken from the theme"
+        return log_text()[mark:]
+
+    def dated(data, when):
+        write(logo, data)
+        os.utime(logo, (when, when))
+
+    try:
+        assert "since its copy was kept" not in around(lambda: None)
+        assert f"{logo} changed since" in around(lambda: dated(b"old hen", was))          # added, whatever its date
+        assert open(logo, "rb").read() == b"old hen"
+        assert f"{logo} changed since" in around(lambda: dated(b"another hen", was))      # another size, dated before
+        assert open(logo, "rb").read() == b"another hen"
+        later = time.time() + 60
+        assert f"{logo} changed since" in around(lambda: dated(b"ANOTHER HEN", later))    # the same size, dated after
+        assert open(logo, "rb").read() == b"ANOTHER HEN" == open(f"{mirror}/hen.png", "rb").read()
+        new = around(lambda: dated(b"ANOTHER HEN", later + 60))                           # written again as it was
+        assert "since its copy was kept" not in new, new[-1500:]
+        assert re.search(r"[1-9]\d* of \d+ folder\(s\) reused", applies()[-1]), applies()[-1]
+    finally:
+        new = around(lambda: os.path.exists(logo) and os.unlink(logo))
+    assert f"{logo} was removed since" in new, new[-1500:]
+    assert not os.path.exists(logo) and not os.path.exists(f"{mirror}/hen.png")
 
 
 def t_stage_folders_reused_without_links():
@@ -1242,7 +1289,14 @@ def plain_elf(version, binary=ASAN):
     data = open(binary, "rb").read()
     marker = re.search(rb"PS5THEME-VERSION:\d\.\d\d:THEM00001", data)
     assert marker, "no version marker in the build"
-    return data[:marker.start()] + f"PS5THEME-VERSION:{version}:THEM00001".encode() + data[marker.end():]
+    return seal(data[:marker.start()] + f"PS5THEME-VERSION:{version}:THEM00001".encode() + data[marker.end():])
+
+
+def seal(data):
+    """The program with its checksum written in, as tools/seal.py does it for a build."""
+    at = re.search(rb"PS5THEME-SHA256:[0-9a-f]{64}\0", data).start() + 16
+    blank = data[:at] + b"0" * 64 + data[at + 64:]
+    return data[:at] + hashlib.sha256(blank).hexdigest().encode() + data[at + 64:]
 
 
 def take_over(path, data, version, boot=False):
@@ -1333,6 +1387,8 @@ def t_update_from_plain_elf():
     local, meta = "/data/pldmgr/payloads/local/ps5-theme/ps5-theme.elf", b'{"schema": 2, "filename": "ps5-theme.elf"}' 
     others = {"/data/etaHEN/plugins/other.plugin": b"etaHEN_PLUGIN\0OTHR00001\0" + b"1.00\0" + b"\x7fELF" + b"\0" * 300,
               "/data/pldmgr/payloads/other/tool.elf": b"\x7fELF" + b"\0" * 200}
+    onion = "/data/OnionHEN/payloads/ps5-theme.elf"
+    write(onion, plain_elf("9.90"))                                 # OnionHEN's payloads folder (since 2.08)
     write(eta, plugin_file("9.90"))
     write(pm, plain_elf("9.90"))                                   # older Payload Manager: payloads/<name>/
     write(local, plain_elf("9.90"))                                # newer: payloads/local/<name>/, with its meta.json
@@ -1354,13 +1410,13 @@ def t_update_from_plain_elf():
         got = take_over(dropped, data, "9.98")
         # The new copy puts itself in place of the older installed copies, so a restart runs it too...
         end = time.time() + 30
-        while open(eta, "rb").read() != plugin_file("9.98") or open(pm, "rb").read() != data or open(local, "rb").read() != data:
+        while open(eta, "rb").read() != plugin_file("9.98") or open(pm, "rb").read() != data or open(local, "rb").read() != data or open(onion, "rb").read() != data:
             assert time.time() < end, "the installed copies were not brought up to the new version"
             time.sleep(0.5)
         for path, body in others.items():
             assert open(path, "rb").read() == body, f"{path} isn't ps5-theme's and was changed"
         text = log_text()
-        for path in (eta, pm, local):
+        for path in (eta, pm, local, onion):
             assert f"update: {path} is now 9.98, so the console starts this version from there too" in text, path
         assert open(os.path.dirname(local) + "/meta.json", "rb").read() == meta, "Payload Manager's own file changed"
         assert not [f for f in os.listdir("/data/etaHEN/plugins") if f.endswith(".ps5theme-new")], "a half-written copy was left"
@@ -1377,6 +1433,7 @@ def t_update_from_plain_elf():
         if os.path.exists(dropped):
             os.unlink(dropped)
         shutil.rmtree("/data/etaHEN", ignore_errors=True)
+        shutil.rmtree("/data/OnionHEN", ignore_errors=True)
         shutil.rmtree("/data/pldmgr", ignore_errors=True)
     assert got == data, "the loader did not get the whole program"
     assert status()["applied"] == "night"
@@ -1393,6 +1450,282 @@ def t_update_from_plain_elf():
     assert "found ps5-theme" not in log_text()[len(text):]
     assert os.path.exists(f"{BASE}/update/other.elf"), "a file that isn't ps5-theme was removed"   # only ps5-theme's own go
     os.unlink(f"{BASE}/update/other.elf")
+
+
+def t_update_checks_every_byte():
+    """Only a build that matches its own checksum is started or installed: not one with a changed byte in the middle, a
+    .plugin or an .elf, nor one without a checksum, however new it says it is. The newest good one is taken instead, and
+    an installed copy of this version that was cut short is put right."""
+    S["plugin"].term()
+    S["plugin"] = Plugin()
+    wait_applied("night")
+    data = plain_elf("9.94")
+    def changed(body):
+        at = len(body) // 2
+        return body[:at] + bytes([body[at] ^ 1]) + body[at + 1:]
+    at = re.search(rb"PS5THEME-SHA256:[0-9a-f]{64}\0", data).start()
+    whole = plain_elf("9.98")
+    bad = {"/data/etaHEN/plugins/ps5-theme.plugin": changed(plugin_file("9.99")),
+           "/data/OnionHEN/payloads/ps5-theme.elf": changed(plain_elf("9.97")),
+           "/data/OnionHEN/payloads/unsealed.elf": whole[:at] + b"X" * 80 + whole[at + 80:]}
+    pm = "/data/pldmgr/payloads/local/ps5-theme/ps5-theme.elf"      # its version is there, its end isn't
+    old = time.time() - 300
+    start = len(log_text())
+    try:
+        for path, body in {**bad, pm: data[:-5000]}.items():
+            write(path, body)
+            os.utime(path, (old, old))
+        got = take_over(f"{BASE}/update/ps5-theme.elf", data, "9.94")
+        assert got == data, "something other than the newest good copy was started"
+        end = time.time() + 30
+        while open(pm, "rb").read() != data:
+            assert time.time() < end, ("the installed copy cut short was not put right", log_text()[start:][-1500:])
+            time.sleep(0.5)
+        text = log_text()[start:]
+        for path, body in bad.items():
+            assert open(path, "rb").read() == body, path
+            assert re.search(re.escape(path) + r" (isn't a whole copy of|says it is) ps5-theme 9\.9", text), (path, text[-1500:])
+    finally:
+        for path in ("/data/etaHEN", "/data/OnionHEN", "/data/pldmgr"):
+            shutil.rmtree(path, ignore_errors=True)
+        if os.path.exists(f"{BASE}/update/ps5-theme.elf"):
+            os.unlink(f"{BASE}/update/ps5-theme.elf")
+        S["plugin"].term()
+        S["plugin"] = Plugin()
+        wait_applied("night")
+
+
+def t_update_proves_itself_first():
+    """A new version replaces the installed copies only once it has run for a while. One that dies before leaves them as
+    they were, and isn't started again, by itself or by hand, until its file is put there anew; then what was checked is
+    what runs and gets installed, whatever happens to that file meanwhile."""
+    S["plugin"].term()
+    S["plugin"] = Plugin()
+    wait_applied("night")
+    data, older = plain_elf("9.93"), plain_elf("1.50")
+    dropped, pm = f"{BASE}/update/ps5-theme.elf", "/data/pldmgr/payloads/local/ps5-theme/ps5-theme.elf"
+    trial, note = f"{BASE}/update-trial", "didn't finish starting last time"
+    digest = re.search(rb"PS5THEME-SHA256:([0-9a-f]{64})", data).group(1).decode()
+    proof = ENV["PS5THEME_TEST_PROOF_S"]
+    said = lambda: open("/tmp/notifications.txt").read().count(note)
+    write(pm, older)
+    srv = None
+    def loader(wait):
+        nonlocal srv
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 9021))
+        srv.listen(1)
+        srv.settimeout(wait)
+    try:
+        ENV["PS5THEME_TEST_PROOF_S"] = "600"
+        before = said()
+        assert take_over(dropped, data, "9.93") == data
+        wait_applied("night")
+        time.sleep(12)                                  # (it looks every 10 seconds)
+        assert open(pm, "rb").read() == older, "installed before it had proved itself"
+        assert open(trial).read() == f"{digest} started\n"
+        S["plugin"].proc.kill()                          # as when the console goes down with it
+        S["plugin"].proc.wait()
+
+        loader(14)
+        S["plugin"] = Plugin()                           # the older version, as the console starts it
+        wait_applied("night")
+        try:
+            srv.accept()
+            raise AssertionError("the version that died was started again")
+        except socket.timeout:
+            pass
+        assert said() == before + 1, "said once that the older version stays"
+        by_hand = subprocess.run(["/tmp/ps5-theme-new"], env=dict(ENV, PS5THEME_TEST_VERSION="9.93"), cwd="/", timeout=60,
+                                 capture_output=True)
+        assert by_hand.returncode == 0 and S["plugin"].alive(), "the version that died took over again"
+        assert open(pm, "rb").read() == older and open(dropped, "rb").read() == data
+        srv.close()
+
+        ENV["PS5THEME_TEST_PROOF_S"] = "15"
+        time.sleep(1.1)
+        assert take_over(dropped, data, "9.93") == data  # put there anew: another try
+        write(dropped, b"\x7fELF" + b"\0" * 5000)        # and changed once it was taken
+        end = time.time() + 45
+        while open(pm, "rb").read() != data:
+            assert time.time() < end, ("not installed once it had proved itself", log_text()[-1500:])
+            time.sleep(0.5)
+        assert open(trial).read() == f"{digest} proved\n" and os.listdir(f"{BASE}/versions") == [f"{digest}.elf"]
+
+        # It has worked: an older copy that is started later (the Themes App carries one) passes on to it as ever, and
+        # it isn't on trial again, even if it is cut off right then.
+        ENV["PS5THEME_TEST_PROOF_S"] = "600"
+        for _ in range(2):
+            S["plugin"].proc.kill()
+            S["plugin"].proc.wait()
+            loader(20)
+            was = Plugin()
+            conn, _ = srv.accept()
+            while conn.recv(1 << 20):
+                pass
+            conn.close()
+            srv.close()
+            S["plugin"] = Plugin(binary="/tmp/ps5-theme-new", env={"PS5THEME_TEST_VERSION": "9.93"})
+            assert was.proc.wait(30) == 0
+            S["plugin"].wait_port()
+            assert open(trial).read() == f"{digest} proved\n"
+    finally:
+        ENV["PS5THEME_TEST_PROOF_S"] = proof
+        if srv:
+            srv.close()
+        shutil.rmtree("/data/pldmgr", ignore_errors=True)
+        for path in (dropped, trial):
+            if os.path.exists(path):
+                os.unlink(path)
+        S["plugin"].term()
+        S["plugin"] = Plugin()
+        wait_applied("night")
+
+
+def t_update_that_took_the_console_down():
+    """The console going down before the new version wrote a line (2026-12-26): the copy that sent it had noted so
+    first, and after the restart it says that the older version stays, and doesn't send it again."""
+    S["plugin"].term()
+    data, older = plain_elf("9.92"), plain_elf("1.50")
+    dropped, pm = f"{BASE}/update/ps5-theme.elf", "/data/OnionHEN/payloads/ps5-theme.elf"
+    trial, note = f"{BASE}/update-trial", "PS5 Themes 9.92 didn't finish starting last time"
+    digest = re.search(rb"PS5THEME-SHA256:([0-9a-f]{64})", data).group(1).decode()
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 9021))
+    srv.listen(1)
+    try:
+        write(pm, older)
+        write(dropped, data)
+        os.utime(dropped, (time.time() - 60, time.time() - 60))
+        S["plugin"] = Plugin()
+        srv.settimeout(20)
+        conn, _ = srv.accept()                           # it is being sent: noted already
+        assert open(trial).read() == f"{digest} sent\n"
+        S["plugin"].proc.kill()
+        S["plugin"].proc.wait()
+        conn.close()
+        S["plugin"] = Plugin()
+        srv.settimeout(14)
+        try:
+            srv.accept()
+            raise AssertionError("the version the console went down with was sent again")
+        except socket.timeout:
+            pass
+        wait_applied("night")
+        assert open("/tmp/notifications.txt").read().count(note) == 1
+        assert open(dropped, "rb").read() == data and open(trial).read() == f"{digest} sent\n"
+    finally:
+        srv.close()
+        shutil.rmtree("/data/OnionHEN", ignore_errors=True)
+        for path in (dropped, trial):
+            if os.path.exists(path):
+                os.unlink(path)
+        S["plugin"].term()
+        S["plugin"] = Plugin()
+        wait_applied("night")
+
+
+def t_running_copy_updates_after_rest():
+    """A running copy doesn't start a newer one it finds in a payload folder (2026-12-26: the console went down two
+    seconds after one did): it says once that rest mode finishes the update, and starts it once the console has woken.
+    A home screen that crashed is no rest."""
+    S["plugin"].term()
+    S["plugin"] = Plugin(env={"PS5THEME_TEST_UPDATE_WHILE_RUNNING": "0", "PS5THEME_TEST_REST_SETTLE_MS": "1000"})
+    wait_applied("night")
+    mark, flag, shell = len(log_text()), ENV["PS5THEME_TEST_SHELL_CLOSING"], None
+    power = ENV["PS5THEME_TEST_POWER_STATE"]
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 9021))
+    srv.listen(1)
+    srv.settimeout(25)
+    path = f"{BASE}/update/ps5-theme.elf"
+    try:
+        write(path + ".tmp", plain_elf("9.95"))
+        os.rename(path + ".tmp", path)
+        old = time.time() - 120
+        os.utime(path, (old, old))
+        try:
+            srv.accept()
+            raise AssertionError("the running copy sent a newer copy to the loader")
+        except socket.timeout:
+            pass
+        assert S["plugin"].alive() and "update: found ps5-theme 9.95" not in log_text()
+        assert log_text()[mark:].count("is waiting for rest mode") == 1, log_text()[mark:]
+        if EMULATED:
+            return   # (the rest needs real mounts)
+
+        system_view(next_shellui_box())
+        shell = start_shellui()
+        close_shellui(shell)                    # no warning before: a crash
+        system_view(next_shellui_box())
+        shell = start_shellui()
+        srv.settimeout(5)
+        try:
+            srv.accept()
+            raise AssertionError("a crash of the home screen was taken for rest mode")
+        except socket.timeout:
+            pass
+
+        rest = len(log_text())
+        write(flag, b"")
+        end = time.time() + 5
+        while "going into rest mode" not in log_text()[rest:]:
+            assert time.time() < end, "rest mode was not seen"
+            time.sleep(0.05)
+        # A copy started by hand now waits: this one still has to take its overlays out as the home screen exits.
+        assert call("POST", "/api/handoff", {"pid": str(os.getpid())})[0] == 200
+        time.sleep(2)
+        assert S["plugin"].alive(), "handed over while the home screen was closing"
+        gone = subprocess.Popen(["true"])       # (that copy gave up)
+        gone.wait()
+        assert call("POST", "/api/handoff", {"pid": str(gone.pid)})[0] == 200
+        write(power, b"500")                    # as on the console: the next home screen starts before it sleeps
+        os.remove(flag)
+        close_shellui(shell)
+        box = system_view(next_shellui_box())
+        shell = start_shellui()
+        wait_covered(box)
+        srv.settimeout(4)
+        try:
+            srv.accept()
+            raise AssertionError("started while the console was going to sleep")
+        except socket.timeout:
+            pass
+        write(power, b"1000")
+        srv.settimeout(20)
+        conn, _ = srv.accept()
+        got = b""
+        while chunk := conn.recv(1 << 20):
+            got += chunk
+        conn.close()
+        assert got == plain_elf("9.95"), "the loader did not get the whole program"
+        wait_covered(box)                       # the new home screen was covered before
+        write("/tmp/ps5-theme-rest", got)
+        os.chmod("/tmp/ps5-theme-rest", 0o755)
+        was, S["plugin"] = S["plugin"], Plugin(binary="/tmp/ps5-theme-rest", env={"PS5THEME_TEST_VERSION": "9.95"})
+        end = time.time() + 20
+        while was.alive():
+            assert time.time() < end, "the old copy did not hand over"
+            time.sleep(0.1)
+        S["plugin"].wait_port()
+        wait_applied("night")
+        wait_covered(box)
+        assert log_text()[mark:].count("update: found ps5-theme 9.95") == 1
+    finally:
+        srv.close()
+        for f in (flag, power):
+            if os.path.exists(f):
+                os.remove(f)
+        if shell:
+            shell.kill()
+            shell.wait()
+        if os.path.exists(path):
+            os.unlink(path)
+        clear_sandboxes()
+        wait_applied("night")
 
 
 def t_update_hands_over():
@@ -1784,12 +2117,72 @@ def t_no_stop_while_the_home_screen_has_the_font():
     assert call("DELETE", "/api/themes", {"id": "stopfont"})[0] == 200
 
 
+def t_font_waits_for_the_home_screen_to_start():
+    """A font, like games' pictures, never goes into a home screen that is already running, only into one that is
+    starting."""
+    if EMULATED:
+        print("      (skipped: needs real mounts)", flush=True)
+        return
+    face = sorted(n for n in os.listdir(FONTS) if n.endswith(".ttf"))[0]
+    boxes, shell = [], None
+    fonts_in = lambda box: [l for l in recorded_mounts() if l.startswith(box + "/") and l.endswith("/common/font")]
+
+    def sandbox():
+        box = next_shellui_box()
+        for sub, src in (("common/font", FONTS), ("system_ex", "/system_ex")):
+            os.makedirs(f"{box}/{sub}", exist_ok=True)
+            subprocess.run(["mount", "--bind", src, f"{box}/{sub}"], check=True)
+            boxes.append(f"{box}/{sub}")
+        return box
+
+    try:
+        S["plugin"].term()
+        box = sandbox()
+        copy_program("/bin/sleep", "/tmp/SceShellUI")
+        shell = subprocess.Popen(["/tmp/SceShellUI", "600"])   # running before the plugin is
+        S["plugin"] = Plugin()
+        assert call("POST", "/api/themes", {"id": "face", "name": "Face"})[0] == 200
+        assert put_file("face", f"{FONTS}/{face}", open(f"{FONTS}/{face}", "rb").read())[0] == 200
+        assert put_file("face", f"{HOME}/bg.png", S["bg"])[0] == 200
+        apply_and_wait("face")
+        wait_covered(box)                  # the rest of the theme goes in
+        time.sleep(3)
+        assert not fonts_in(box), recorded_mounts()
+
+        # A copy started soon after the console booted (the autoloader) finds a home screen that is still starting:
+        # games' pictures may go in, the font never.
+        S["plugin"].term()
+        S["plugin"] = Plugin(env={"PS5THEME_TEST_BOOT_YOUNG_MS": "2000000000"})
+        time.sleep(4)
+        assert not fonts_in(box), ("the font went into a home screen found soon after boot", recorded_mounts())
+
+        shell.kill()                       # rest mode
+        shell.wait()
+        box = sandbox()
+        shell = start_shellui()
+        end = time.time() + 15
+        while not fonts_in(box):
+            assert time.time() < end, ("no font in the new home screen", recorded_mounts(), log_text()[-1500:])
+            time.sleep(0.2)
+    finally:
+        if shell:
+            shell.kill()
+            shell.wait()
+        time.sleep(1)
+        apply_and_wait("night")
+        for b in reversed(boxes):
+            subprocess.run(["umount", "-l", b])
+        clear_sandboxes()
+        call("DELETE", "/api/themes", {"id": "face"})
+
+
 def t_stop_tool_keeps_the_theme():
     """ps5-theme-stop, for when the manager can't be reached: the plugin stops
     and its theme stays, except games' and apps' pictures, which must not stay
     in the home screen's view without a copy running, and ours in the system
     apps' update folder /mnt/rnps, which kept the system from taking that
-    volume down at a restart; the next copy carries on and puts them back. A copy that was ended without stopping leaves them in:
+    volume down at a restart; the next copy carries on, and puts games' pictures back only when the home screen next
+    starts, never into the running one. A copy that was ended without stopping leaves them in:
     the tool, with nothing running, takes them out and says so."""
     stock, mine = zlib.crc32(png(64, 64, (0, 90, 200))), png(64, 64, (255, 0, 0))
     run_tool = lambda **env: subprocess.run([os.path.abspath(STOP_TOOL)], cwd="/", timeout=180, capture_output=True, text=True,
@@ -1861,9 +2254,36 @@ def t_stop_tool_keeps_the_theme():
         assert not in_rnps() and crc_file(rnps_file) != zlib.crc32(rnps_mine), recorded_mounts()
 
         carried = log_text().count("carrying on with")
+        def home_starts_again():   # as after rest mode: a new sandbox, then its process
+            nonlocal shell, icon
+            if EMULATED:
+                return
+            shell.kill()
+            shell.wait()
+            box = next_shellui_box()
+            system_view(box, "user")
+            boxes.append(f"{box}/user")
+            shell = start_shellui()
+            icon = f"{box}/user/appmeta/PPSA01234/icon0.png"
+
         S["plugin"] = Plugin()
-        wait_icon(zlib.crc32(mine))                                      # put back
-        assert log_text().count("carrying on with") == carried + 1
+        end = time.time() + 15
+        while log_text().count("carrying on with") != carried + 1:
+            assert time.time() < end, log_text()[-1500:]
+            time.sleep(0.2)
+        time.sleep(3)
+        wait_icon(stock)                              # not into the running home screen
+        apply_and_wait("keep")                        # nor by applying the theme with it running
+        wait_icon(stock)
+        assert EMULATED or (not pictures() and "wait for the home screen to start again" in log_text()), recorded_mounts()
+        # A copy started soon after the console booted (the autoloader) finds a home screen that is still starting:
+        # the pictures go in at once.
+        S["plugin"].term()
+        S["plugin"] = Plugin(env={"PS5THEME_TEST_BOOT_YOUNG_MS": "2000000000"})
+        wait_icon(zlib.crc32(mine))
+        assert EMULATED or pictures(), recorded_mounts()
+        home_starts_again()
+        wait_icon(zlib.crc32(mine))
         assert bool(pictures()) == (not EMULATED)
         end = time.time() + 15
         while crc_file(rnps_file) != zlib.crc32(rnps_mine):
@@ -1878,6 +2298,8 @@ def t_stop_tool_keeps_the_theme():
         old.proc.wait(10)
         assert old.proc.returncode == 0 and "stopping on request: the theme stays" in log_text()
         S["plugin"] = Plugin()
+        time.sleep(1)
+        home_starts_again()
         wait_icon(zlib.crc32(mine))
         # Moved by much more (another process with that pid, started at another time): never taken for it.
         run = run_tool(PS5THEME_TEST_NO_WEB="1", PS5THEME_TEST_START_SKEW="3600")
@@ -1895,6 +2317,8 @@ def t_stop_tool_keeps_the_theme():
         assert not pictures(), recorded_mounts()
         assert crc_file(f"{HOME}/bg.png") == zlib.crc32(S["bg"])
         S["plugin"] = Plugin()
+        time.sleep(1)
+        home_starts_again()
         wait_icon(zlib.crc32(mine))
         assert log_text().count("is an overlay this version doesn't make") == again, "applied again instead of carrying on"
     finally:
@@ -2106,6 +2530,30 @@ def t_overlays_reach_system_views():
             subprocess.run(["umount", d])
     assert call("POST", "/api/apply", {"id": "night"})[0] == 200
     wait_applied("night")
+
+
+def t_trickled_upload_is_cut():
+    """An upload that trickles in a byte at a time, each well within what one read waits, is cut off once it is too
+    slow overall, and its part file goes."""
+    S["plugin"].term()
+    S["plugin"] = Plugin(env={"PS5THEME_TEST_UPLOAD_GRACE": "2"})
+    try:
+        s = socket.create_connection(("127.0.0.1", PORT), 5)
+        s.sendall(f"PUT /api/theme/file?id=night&path={HOME}/bg.png HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\n"
+                  "X-PS5-Theme: 1\r\nContent-Length: 1000\r\n\r\n".encode())
+        start, reply = time.time(), b""
+        s.settimeout(1)
+        while time.time() - start < 15 and not reply:
+            try:
+                s.sendall(b"X")
+                reply = s.recv(256)
+            except socket.timeout:
+                pass
+        s.close()
+        assert b"upload was interrupted" in reply and time.time() - start < 10, (reply, time.time() - start)
+    finally:
+        S["plugin"].term()
+        S["plugin"] = Plugin()
 
 
 def t_slow_clients_do_not_block_others():
@@ -2418,7 +2866,8 @@ def t_who_can_open_the_manager():
         assert code == 401 and r["access"] == "pair", (method, path, code, r)
 
     # The console's name: an address or a local name, never an internet one (from any device, the console included).
-    for host in ("evil.example.com", "evil.example.com:8095", "192.168.1.5.nip.io", "ps5.local.evil.com", "", "a b"):
+    for host in ("evil.example.com", "evil.example.com:8095", "192.168.1.5.nip.io", "ps5.local.evil.com", "", "a b",
+                 ".".join(["a" * 60] * 4) + ".evil.example:8095"):   # (longer than the plugin keeps)
         code, r, _ = lan_call("GET", "/", host=host)
         assert code == 403 and b"by the console's address" in r, (host, code, r)
         assert call("GET", "/api/status", headers={"Host": host})[0] == 403, host
@@ -3072,6 +3521,135 @@ def t_software_updates():
                 os.unlink(p)
 
 
+def t_first_app():
+    """With ShadowMountPlus running, the plugin installs Themes App once, from the newest release's
+    Themes-App-<version>-install.zip: the whole folder, sce_sys too, moved into /data/homebrew at once, and no Themes
+    tile. A zip reaching out of the folder, one without its param.json, or one cut off leaves nothing there, and the
+    tile is made meanwhile; so it is with looking for updates off (nothing downloaded), and for an app deleted after
+    its install (not put back). Without ShadowMountPlus: the tile, and nothing downloaded."""
+    tile = "/user/app/THEM00001"
+    app_dir = "/data/homebrew/PPSA97103"
+    once = f"{BASE}/app-installed"
+    gh = FakeGitHub()
+
+    def restart():
+        S["plugin"].kill()
+        S["plugin"] = Plugin()
+
+    def wait_tile():
+        end = time.time() + 30
+        while not os.path.exists(f"{tile}/sce_sys/icon0.png"):
+            assert time.time() < end, "no Themes tile"
+            time.sleep(0.1)
+
+    def tried(mark, timeout=30):
+        """What the log says from `mark` once the install has been tried."""
+        end = time.time() + timeout
+        while True:
+            text = open(LOG).read()[mark:]
+            if "Themes App couldn't be installed" in text or "Themes App 1.9 installed" in text:
+                return text
+            assert time.time() < end, text
+            time.sleep(0.1)
+
+    try:
+        running = call("GET", "/api/software")[1]["running"]
+        elf = plain_elf(running)
+        gh.files["/objects/ps5-theme.elf"] = elf
+        cur = gh_asset("ps5-theme.elf", elf, "v" + running)
+        name = "Themes-App-1.9-install.zip"
+
+        def release(files):
+            zipped = app_zip(files)
+            gh.files[f"/objects/{name}"] = zipped
+            gh.release = gh_release("v" + running, [cur, gh_asset(name, zipped, "v" + running)])
+            return zipped
+
+        good = {"eboot.bin": random.Random(7).randbytes(4096), "assets/a.txt": b"a", "assets/sub/b.txt": b"b",
+                "sce_sys/param.json": b'{"titleId":"PPSA97103"}', "sce_module/libc.prx": b"lib"}
+        shutil.rmtree("/data/homebrew", ignore_errors=True)
+        shutil.rmtree(tile, ignore_errors=True)
+        if os.path.exists(once):
+            os.unlink(once)
+        write("/tmp/payloads-running", b"shadowmountplus.elf\n")
+
+        # Refused, and nothing left in /data/homebrew or the plugin's folder.
+        for files, cut, why in ((dict(good, **{"assets/../../../evil.txt": b"x"}), False, "isn't one of the app's files"),
+                                ({k: v for k, v in good.items() if k != "sce_sys/param.json"}, False, "no sce_sys/param.json"),
+                                (good, True, "ended early")):
+            zipped = release(files)
+            if cut:
+                gh.files[f"/objects/{name}"] = ("short", zipped)
+            mark = len(open(LOG).read())
+            restart()
+            text = tried(mark)
+            assert "Themes App couldn't be installed" in text and why in text, (why, text)
+            assert not os.path.exists(app_dir) and not os.path.exists("/data/evil.txt") and not os.path.exists("/evil.txt")
+            assert not os.path.exists(f"{BASE}/app-new") and not os.path.exists(once), why
+            wait_tile()
+
+        # Looking for updates off: nothing downloaded, the tile.
+        shutil.rmtree(tile)
+        assert call("POST", "/api/settings", {"name": "updates", "on": "0"})[0] == 200
+        looks = gh.hits.count("/repos/latest")
+        restart()
+        wait_tile()
+        assert gh.hits.count("/repos/latest") == looks and not os.path.exists(app_dir)
+        assert call("POST", "/api/settings", {"name": "updates", "on": "1"})[0] == 200
+
+        # Installed: the whole folder, once, and no tile.
+        shutil.rmtree(tile)
+        release(good)
+        mark = len(open(LOG).read())
+        restart()
+        assert "Themes App 1.9 installed" in tried(mark)
+        for rel, data in good.items():
+            assert open(f"{app_dir}/{rel}", "rb").read() == data, rel
+        assert os.stat(f"{app_dir}/eboot.bin").st_mode & 0o777 == 0o755
+        assert os.path.exists(once) and not os.path.exists(f"{BASE}/app-new")
+        time.sleep(1)
+        assert not os.path.exists(tile), "the Themes tile was made with the app installed"
+        notes = open("/tmp/notifications.txt").read()
+        assert "Installing Themes App" in notes and "Themes App installed" in notes, notes
+        looks = gh.hits.count("/repos/latest")
+
+        # Deleted after its install (the system's record kept, as without an uninstall): it stays deleted, and the
+        # tile is the way in.
+        shutil.rmtree(app_dir)
+        os.makedirs("/user/appmeta/PPSA97103")
+        restart()
+        wait_tile()
+        assert not os.path.exists(app_dir) and gh.hits.count("/repos/latest") == looks
+
+        # Installed from elsewhere (extended storage, a USB drive), known by the system's record: never a second
+        # copy, and the tile.
+        os.unlink(once)
+        shutil.rmtree(tile)
+        restart()
+        wait_tile()
+        time.sleep(1)
+        assert not os.path.exists(app_dir) and not os.path.exists(once) and gh.hits.count("/repos/latest") == looks
+        shutil.rmtree("/user/appmeta/PPSA97103")
+
+        # Without ShadowMountPlus: the tile, and nothing downloaded.
+        os.unlink("/tmp/payloads-running")
+        shutil.rmtree(tile)
+        restart()
+        wait_tile()
+        time.sleep(1)
+        assert gh.hits.count("/repos/latest") == looks and not os.path.exists(app_dir)
+    finally:
+        gh.close()
+        shutil.rmtree("/data/homebrew", ignore_errors=True)
+        shutil.rmtree("/user/appmeta/PPSA97103", ignore_errors=True)
+        for p in ("/tmp/payloads-running", once):
+            if os.path.exists(p):
+                os.unlink(p)
+        call("POST", "/api/settings", {"name": "updates", "on": "1"})
+        if not os.path.exists(f"{tile}/sce_sys/icon0.png"):
+            restart()
+
+
 def t_settings_and_duplicate():
     assert call("POST", "/api/theme/settings", {"id": "night", "name": "Night Sky\nfw=any"})[0] == 200
     ini = open(f"{BASE}/themes/night/theme.ini").read()
@@ -3154,14 +3732,14 @@ def t_live_preview_inputs():
 
     prof = "/system_data/priv/cache/profile"
     a, b = b"\x89PNG first", b"\x89PNG second"
-    write(f"{prof}/0x1C6EA8A0/avatar.png", a)
+    write(f"{prof}/0x10ABCDEF/avatar.png", a)
     write(f"{prof}/0x0000BEEF/avatar.png", b)
-    os.utime(f"{prof}/0x1C6EA8A0/avatar.png", (time.time() - 100, time.time() - 100))
+    os.utime(f"{prof}/0x10ABCDEF/avatar.png", (time.time() - 100, time.time() - 100))
     try:
         assert call("GET", "/api/avatar") == (200, b)   # the one changed last
-        assert call("GET", "/api/avatar", {"user": "1c6ea8a0"}) == (200, a)
-        assert call("GET", "/api/avatar", {"user": "1C6EA8A0"}) == (200, a)
-        for bad in ("1c6ea8a", "1c6ea8a0/", "../../etc", "zzzzzzzz"):
+        assert call("GET", "/api/avatar", {"user": "10abcdef"}) == (200, a)
+        assert call("GET", "/api/avatar", {"user": "10ABCDEF"}) == (200, a)
+        for bad in ("10abcde", "10abcdef/", "../../etc", "zzzzzzzz"):
             assert call("GET", "/api/avatar", {"user": bad})[0] == 400, bad
         assert call("GET", "/api/avatar", {"user": "00000001"})[0] == 404
     finally:
@@ -3189,6 +3767,29 @@ def t_console_pictures():
     assert call("GET", "/api/ui-icon", {"id": "iconid_not_there"})[0] == 404
     for bad in ("", "home", "iconid_", "IconID_home", "iconid_../x", "iconid_home.svg", "iconid_" + "a" * 80):
         assert call("GET", "/api/ui-icon", {"id": bad})[0] in (400, 404), bad
+
+    # A theme's own icon: the console's where the theme doesn't change the file, the theme's where it does, never kept
+    assert call("POST", "/api/themes", {"id": "cc", "name": "CC"})[0] == 200
+    code, own = call("GET", "/api/theme/ui-icon", {"id": "cc", "icon": "iconid_home"})
+    assert code == 200 and own == svg, (code, own[:80])
+    changed = bytearray(rco)
+    at = rco.index(svg)
+    changed[at + len(svg) - 7] ^= 0x20   # (a letter of "</svg>": the same length, so the file's tables still hold)
+    dst = f"{BASE}/themes/cc/files{UI_RCO}"
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    open(dst, "wb").write(bytes(changed))
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    conn.request("GET", "/api/theme/ui-icon?id=cc&icon=iconid_home")
+    res = conn.getresponse(); theirs = res.read()
+    assert res.status == 200 and theirs == bytes(changed[at:at + len(svg)]) and theirs != svg, res.status
+    assert res.getheader("Cache-Control") == "no-store" and "img-src data:" in res.getheader("Content-Security-Policy", ""), res.getheaders()
+    conn.close()
+    assert call("GET", "/api/ui-icon", {"id": "iconid_home"})[1] == svg   # the console's own is as it was
+    open(dst, "wb").write(rco[:100])   # a cut-off file: the console's own icon, no crash
+    assert call("GET", "/api/theme/ui-icon", {"id": "cc", "icon": "iconid_home"}) == (200, svg)
+    assert call("GET", "/api/theme/ui-icon", {"id": "nope", "icon": "iconid_home"})[0] == 404
+    assert call("GET", "/api/theme/ui-icon", {"id": "cc", "icon": "iconid_../x"})[0] == 400
+    assert call("DELETE", "/api/themes", {"id": "cc"})[0] == 200
 
     code, pic = call("GET", "/api/asset/picture", {"path": f"{VSH}/bg_hub_default.dds.zst"})
     assert code == 200 and struct.unpack("<II", pic[:8]) == (64, 32) and len(pic) == 8 + 64 * 32 * 4, (code, pic[:8])
@@ -3385,7 +3986,7 @@ def t_icon_style_for_titles_installed_later():
     finally:
         game.kill()
         game.wait()
-    said = "ps5-theme: icon styled for Red \"Test\" \u2013 GB. Rest mode shows it on the home row."
+    said = "ps5-theme: icon styled for Red \"Test\" \u2013 GB. Rest mode shows it."
     end = time.time() + 15
     notes = lambda: open("/tmp/notifications.txt").read()[notes_at:]
     while time.time() < end and said not in notes():   # said once it is applied again
@@ -3428,7 +4029,7 @@ def t_icon_style_for_titles_installed_later():
     end = time.time() + 10
     while time.time() < end and "Rest mode" not in notes():
         time.sleep(0.2)
-    assert notes().splitlines() == ["ps5-theme: icons styled for Red \"Test\" \u2013 GB and Blue SFO Test. Rest mode shows them on the home row."], notes()
+    assert notes().splitlines() == ["ps5-theme: icons styled for Red \"Test\" \u2013 GB and Blue SFO Test. Rest mode shows them."], notes()
     assert "theme iconic: applied again for 2 icon(s) the manager styled" in open(LOG).read()
     # An apply you ask for says each step as usual.
     notes_at = len(open("/tmp/notifications.txt").read())
@@ -6437,10 +7038,10 @@ def t_privilege_failure_exits_cleanly():
 
 TESTS = [t_startup, t_console_look, t_ui_and_icon_served, t_mutations_need_token, t_create_theme_rules, t_asset_search,
          t_upload_is_verified, t_apply_verifies_and_is_read_only, t_reapply_picks_up_edits,
-         t_stock_mirror_and_linked_staging, t_stage_folders_reused_without_links,
+         t_stock_mirror_and_linked_staging, t_stock_copy_follows_the_system_folder, t_stage_folders_reused_without_links,
          t_firmware_mismatch_is_refused, t_delete_rules, t_concurrent_requests_during_apply,
-         t_restore_stock_cleans_up, t_overlays_reach_system_views, t_crash_loop_takes_theme_down, t_busy_overlay_is_never_forced, t_recovers_after_hard_kill, t_update_from_payload_manager, t_update_from_plain_elf, t_update_hands_over, t_update_at_boot, t_web_comes_back_after_rest_mode, t_takeover_when_web_is_down, t_stop_tool_keeps_the_theme, t_installed_stop_tools_kept_current, t_exits_put_the_root_back, t_stop_tool_output_closed, t_no_stop_while_the_home_screen_has_the_font, t_failed_write_closes_its_file, t_survives_malformed_and_abusive_requests,
-         t_slow_clients_do_not_block_others, t_deep_folders_are_not_walked, t_nothing_deleted_under_a_mount, t_pictures_are_revalidated, t_log_rotates, t_media_policy, t_svg_subset, t_who_can_open_the_manager, t_settings_for_everyday, t_software_updates, t_music, t_music_playlist, t_theme_choices, t_settings_and_duplicate, t_mix_and_match, t_writes_from_many_threads_stay_whole, t_every_combination_holds, t_status_keeps_its_walk, t_storage_reserve, t_console_pictures, t_live_preview_inputs, t_icon_style_for_titles_installed_later, t_themes_of_many_folders, t_preview_pictures, t_save_and_discard, t_save_applies_only_when_needed, t_discard_applies_only_when_needed, t_discard_cut_off_is_put_back, t_cut_off_uploads_are_not_theme_files,
+         t_restore_stock_cleans_up, t_overlays_reach_system_views, t_crash_loop_takes_theme_down, t_busy_overlay_is_never_forced, t_recovers_after_hard_kill, t_update_from_payload_manager, t_update_from_plain_elf, t_update_hands_over, t_update_at_boot, t_web_comes_back_after_rest_mode, t_takeover_when_web_is_down, t_update_checks_every_byte, t_update_proves_itself_first, t_update_that_took_the_console_down, t_running_copy_updates_after_rest, t_stop_tool_keeps_the_theme, t_font_waits_for_the_home_screen_to_start, t_installed_stop_tools_kept_current, t_exits_put_the_root_back, t_stop_tool_output_closed, t_no_stop_while_the_home_screen_has_the_font, t_failed_write_closes_its_file, t_survives_malformed_and_abusive_requests,
+         t_trickled_upload_is_cut, t_slow_clients_do_not_block_others, t_deep_folders_are_not_walked, t_nothing_deleted_under_a_mount, t_pictures_are_revalidated, t_log_rotates, t_media_policy, t_svg_subset, t_who_can_open_the_manager, t_settings_for_everyday, t_software_updates, t_first_app, t_music, t_music_playlist, t_theme_choices, t_settings_and_duplicate, t_mix_and_match, t_writes_from_many_threads_stay_whole, t_every_combination_holds, t_status_keeps_its_walk, t_storage_reserve, t_console_pictures, t_live_preview_inputs, t_icon_style_for_titles_installed_later, t_themes_of_many_folders, t_preview_pictures, t_save_and_discard, t_save_applies_only_when_needed, t_discard_applies_only_when_needed, t_discard_cut_off_is_put_back, t_cut_off_uploads_are_not_theme_files,
          t_home_background_textures, t_interface_pictures, t_title_pictures, t_fonts, t_bc7_keeps_transparency, t_page_writes_the_consoles_zstd_frames, t_page_builds_playlists, t_page_checks_exports, t_page_tells_styled_icons, t_page_reads_the_home_rows, t_page_draws_the_control_center, t_page_bleeds_colour_into_clear_pixels, t_page_places_textures_against_their_edge, t_texture_sources, t_appearance_textures, t_shellui_exit_releases_sandbox, t_home_user_out_when_rest_begins, t_rests_in_a_row_keep_the_theme, t_sandbox_names_come_back, t_other_mounts_in_closed_sandboxes, t_overlays_come_out_newest_view_first, t_shellui_guard_holds_up, t_crash_takes_overlays_out_of_shellui, t_shellui_exits_during_apply, t_title_where, t_watch_files, t_home_music_at9, t_long_mount_paths_use_parent_folder, t_system_is_byte_identical_afterwards, t_crash_is_reported_and_recovered,
          t_privilege_failure_exits_cleanly]
 

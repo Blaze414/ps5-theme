@@ -7,13 +7,16 @@
    address, a file or a checksum.
 
    The release carries this plugin as ps5-theme.elf (its tag is the plugin's version) and may carry the app as
-   PS5ThemesApp-<version>.zip, its folder (PPSA97103/eboot.bin, PPSA97103/assets/...). The app's update is written
+   PS5ThemesApp-<version>.zip, its folder (PPSA97103/eboot.bin, PPSA97103/assets/...), and as
+   Themes-App-<version>-install.zip, the whole folder, for its first install where ShadowMountPlus runs
+   (software_first_app). The app's update is written
    beside its files first; once the app is closed each is put in place by a rename, eboot.bin last, with a record
    (APP_JOURNAL) that lets a cut-off update finish at the next start. The plugin's is dropped into UPDATE_DIR, where
-   the running copy finds it and hands over (update.c), the same way a copy put there by hand is taken. */
+   the plugin starts it after the next rest mode or at its next start (update.c), the same way a copy put there by hand is taken. */
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -21,7 +24,10 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
+#include "software.h"
+#include "build.h"
 #include "config.h"
 #include "fsguard.h"
 #include "http.h"
@@ -31,8 +37,6 @@
 #include "platform.h"
 #include "prefs.h"
 #include "sha256.h"
-#include "software.h"
-#include "update.h"
 
 #define RELEASE_MAX_BYTES  (1u << 20)      /* GitHub's record of a release */
 #define PLUGIN_MAX         (32u << 20)
@@ -52,9 +56,9 @@ typedef struct {
 typedef struct {
   char    tag[16];
   int     draft, prerelease;
-  asset_t plugin, app;
-  int     has_plugin, has_app;
-  char    app_version[16];
+  asset_t plugin, app, full;      /* full: the app's whole folder, for its first install */
+  int     has_plugin, has_app, has_full;
+  char    app_version[16], full_version[16];
 } release_t;
 
 typedef struct { const char *p, *end; } js_t;
@@ -194,11 +198,23 @@ app_value(const char *v) {
   return major * 1000 + minor;
 }
 
+/* `name` as <prefix><version><suffix>, the version an app's ("1.3") put in `version`: 1, or 0. */
+static int
+versioned(const char *name, const char *prefix, const char *suffix, char *version, size_t size) {
+  size_t n = strlen(name), p = strlen(prefix), s = strlen(suffix);
+  if(n <= p + s || n - p - s >= size || strncmp(name, prefix, p) || strcmp(name + n - s, suffix)) return 0;
+  snprintf(version, size, "%.*s", (int)(n - p - s), name + p);
+  return app_value(version) >= 0;
+}
+
 static void
 take_asset(release_t *r, const asset_t *a) {
   static const char app_prefix[] = "PS5ThemesApp-";
   size_t n = strlen(a->name);
-  if(!strcmp(a->name, "ps5-theme.elf") && !r->has_plugin) {
+  if(!r->has_full && versioned(a->name, "Themes-App-", "-install.zip", r->full_version, sizeof(r->full_version))) {
+    r->full = *a;
+    r->has_full = 1;
+  } else if(!strcmp(a->name, "ps5-theme.elf") && !r->has_plugin) {
     r->plugin = *a;
     r->has_plugin = 1;
   } else if(!r->has_app && n > sizeof(app_prefix) + 3 && !strncmp(a->name, app_prefix, sizeof(app_prefix) - 1) &&
@@ -268,6 +284,7 @@ read_release(const char *json, size_t len, release_t *r, char *why, size_t whyle
     return snprintf(why, whylen, "the newest release has no usable ps5-theme.elf"), -1;
   }
   if(r->has_app && !asset_ok(r, &r->app, 1024, APP_ZIP_MAX)) r->has_app = 0;
+  if(r->has_full && !asset_ok(r, &r->full, 1024, APP_ZIP_MAX)) r->has_full = 0;
   return 0;
 }
 
@@ -282,10 +299,24 @@ typedef struct {
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
-/* The files of the app in the zip: eboot.bin and those under assets/ (its folders, sce_sys and sce_module are left
-   as installed). eboot.bin comes last. The count, or -1 with `why`. */
+/* A file the app's zip may hold: eboot.bin, or one under assets/ (with `whole`, its first install's, also sce_sys/
+   and sce_module/), in plain characters, with no "..", hidden or empty part. */
 static int
-zip_files(const uint8_t *z, size_t n, zent_t *e, char *why, size_t whylen) {
+app_name_ok(const char *rel, int whole) {
+  size_t n = strlen(rel);
+  if(!n || strspn(rel, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-/") != n) return 0;
+  for(const char *p = rel; p; p = strchr(p, '/') ? strchr(p, '/') + 1 : NULL) {
+    if(*p == '.' || *p == '/' || !*p) return 0;
+  }
+  if(!strcmp(rel, "eboot.bin") || (!strncmp(rel, "assets/", 7) && rel[7])) return 1;
+  return whole && ((!strncmp(rel, "sce_sys/", 8) && rel[8]) || (!strncmp(rel, "sce_module/", 11) && rel[11]));
+}
+
+/* The files of the app in the zip: eboot.bin and those under assets/ (for an update, sce_sys and sce_module are left
+   as installed; with `full`, a first install, they are taken too). eboot.bin comes last. The count, or -1 with
+   `why`. */
+static int
+zip_files(const uint8_t *z, size_t n, int full, zent_t *e, char *why, size_t whylen) {
   static const char top[] = APP_TITLE_ID "/";
   if(n < 22) return snprintf(why, whylen, "the app's download isn't a zip"), -1;
   size_t at = n - 22, stop = n - 22 > 65535 ? n - 22 - 65535 : 0;
@@ -317,7 +348,9 @@ zip_files(const uint8_t *z, size_t n, zent_t *e, char *why, size_t whylen) {
     char rel[sizeof(e->rel)];
     memcpy(rel, name + sizeof(top) - 1, rl);
     rel[rl] = 0;
-    if(!rl || rel[rl - 1] == '/' || !strncmp(rel, "sce_sys/", 8) || !strncmp(rel, "sce_module/", 11)) continue;
+    if(!rl || rel[rl - 1] == '/') continue;
+    if(!full && (!strncmp(rel, "sce_sys/", 8) || !strncmp(rel, "sce_module/", 11))) continue;
+    if(!app_name_ok(rel, full)) return snprintf(why, whylen, "a name in the app's zip isn't one of the app's files"), -1;
     if((flags & 1) || (method != 0 && method != 8) || cs == 0xffffffffu || us == 0xffffffffu || lo == 0xffffffffu) {
       return snprintf(why, whylen, "the app's zip is of a kind this can't read"), -1;
     }
@@ -435,10 +468,10 @@ fetch(const asset_t *a, const char *doing, char *why, size_t whylen) {
   return (uint8_t *)body;
 }
 
-static void *
-check_worker(void *arg) {
-  (void)arg;
-  char url[256], err[160], why[200];
+/* GitHub's record of the newest release, read into *r and kept: 0, or -1 with `why` (said in the log). */
+static int
+look(release_t *r, char *why, size_t whylen) {
+  char url[256], err[160];
 #ifdef TEST_HOOKS
   if(getenv("PS5THEME_TEST_RELEASES")) snprintf(url, sizeof(url), "%s", getenv("PS5THEME_TEST_RELEASES"));
   else
@@ -447,30 +480,44 @@ check_worker(void *arg) {
   char *body = NULL;
   size_t len = 0;
   int status = https_get(url, "application/vnd.github+json", RELEASE_MAX_BYTES, &body, &len, NULL, NULL, err, sizeof(err));
-  release_t r;
-  if(status == 200 && !read_release(body, len, &r, why, sizeof(why))) {
+  int rc = -1;
+  if(status == 200 && !read_release(body, len, r, why, whylen)) {
     char text[32];
     long long now = (long long)time(NULL);
     int n = snprintf(text, sizeof(text), "%lld\n", now);
     if(fs_write_file(SOFTWARE_FILE, text, (size_t)n)) log_err("software: couldn't keep the time of this look");
-    int newer = version_value(r.tag + 1) > my_version();
     pthread_mutex_lock(&lock);
-    sw.rel = r;
+    sw.rel = *r;
     sw.known = 1;
     sw.checked = now;
     pthread_mutex_unlock(&lock);
-    log_msg("software: the newest release is %s%s%s", r.tag, r.has_app ? ", with the app " : "", r.has_app ? r.app_version : "");
-    finish(newer || r.has_app ? S_AVAILABLE : S_CURRENT, NULL);   /* (whether the app is newer, the app asks) */
+    log_msg("software: the newest release is %s%s%s", r->tag, r->has_app ? ", with the app " : "", r->has_app ? r->app_version : "");
+    rc = 0;
   } else {
     if(status == 200) (void)0;   /* (read_release said why) */
-    else if(status == 404) snprintf(why, sizeof(why), "there is no release on GitHub yet");
-    else if(status == 403 || status == 429) snprintf(why, sizeof(why), "GitHub is turning away requests from this network for now: try again in an hour");
-    else if(status > 0) snprintf(why, sizeof(why), "GitHub answered %d", status);
-    else snprintf(why, sizeof(why), "%s", err);
+    else if(status == 404) snprintf(why, whylen, "there is no release on GitHub yet");
+    else if(status == 403 || status == 429) snprintf(why, whylen, "GitHub is turning away requests from this network for now: try again in an hour");
+    else if(status > 0) snprintf(why, whylen, "GitHub answered %d", status);
+    else snprintf(why, whylen, "%s", err);
     log_err("software: couldn't look for an update: %s", why);
-    finish(S_FAILED, why);
   }
   free(body);
+  return rc;
+}
+
+/* What a look found, for the page and the app: newer, or nothing to do. */
+static int
+found_state(const release_t *r) {
+  return version_value(r->tag + 1) > my_version() || r->has_app ? S_AVAILABLE : S_CURRENT;   /* (whether the app is newer, the app asks) */
+}
+
+static void *
+check_worker(void *arg) {
+  (void)arg;
+  release_t r;
+  char why[200];
+  if(look(&r, why, sizeof(why))) finish(S_FAILED, why);
+  else finish(found_state(&r), NULL);
   return NULL;
 }
 
@@ -522,7 +569,7 @@ install_app(const release_t *r, char *why, size_t whylen) {
   uint8_t *zip = fetch(&r->app, "app", why, whylen);
   if(!zip) return -1;
   zent_t *e = malloc(sizeof(*e) * APP_MOST_FILES);
-  int count = e ? zip_files(zip, (size_t)r->app.size, e, why, whylen) : -1;
+  int count = e ? zip_files(zip, (size_t)r->app.size, 0, e, why, whylen) : -1;
   if(!e) snprintf(why, whylen, "out of memory");
   int rc = count > 0 ? 0 : -1;
   pthread_mutex_lock(&lock);
@@ -588,12 +635,13 @@ install_plugin(const release_t *r, char *why, size_t whylen) {
   pthread_mutex_lock(&lock);
   sw.state = S_INSTALLING;
   pthread_mutex_unlock(&lock);
-  if(update_elf_version(elf, (size_t)r->plugin.size) != version_value(r->tag + 1)) {
+  build_t b;
+  if(build_read(elf, (size_t)r->plugin.size, &b) || b.state != BUILD_INTACT || b.version != version_value(r->tag + 1)) {
     snprintf(why, whylen, "ps5-theme.elf of %s isn't PS5 Themes %s", r->tag, r->tag + 1);
   } else if(fs_mkdirs(UPDATE_DIR) || fs_write_file(UPDATE_DIR "/ps5-theme.elf", elf, (size_t)r->plugin.size)) {
     snprintf(why, whylen, "the console's storage couldn't be written");
   } else {
-    log_msg("software: PS5 Themes %s downloaded; the running copy hands over to it", r->tag + 1);
+    log_msg("software: PS5 Themes %s downloaded; it starts after rest mode, or when the plugin next starts", r->tag + 1);
     rc = 0;
   }
   free(elf);
@@ -706,6 +754,103 @@ software_status(strbuf_t *sb, const char *app) {
   else SB_LIT(sb, "null");
   SB_LIT(sb, "}");
   pthread_mutex_unlock(&lock);
+}
+
+static void
+mark_once(void) {
+  if(fs_write_file(APP_ONCE_FILE, "1\n", 2)) log_err("software: couldn't keep a note that Themes App was installed");
+}
+
+/* The app's whole folder from the release's install zip into APP_NEW_DIR, then moved into place: 0; 1 when the
+   download failed (offline, say: tried again later); -1 when the zip or the install was refused. Nothing is left
+   behind. */
+static int
+install_new_app(const release_t *r, char *why, size_t whylen) {
+  toast("Installing Themes App", "Downloading %s from GitHub. Keep the console on.", r->full_version);
+  pthread_mutex_lock(&lock);
+  sw.state = S_DOWNLOADING;
+  pthread_mutex_unlock(&lock);
+  uint8_t *zip = fetch(&r->full, "app", why, whylen);
+  if(!zip) return 1;
+  zent_t *e = malloc(sizeof(*e) * APP_MOST_FILES);
+  int count = e ? zip_files(zip, (size_t)r->full.size, 1, e, why, whylen) : (snprintf(why, whylen, "out of memory"), -1);
+  pthread_mutex_lock(&lock);
+  sw.state = S_INSTALLING;
+  pthread_mutex_unlock(&lock);
+  int rc = count > 0 ? 0 : -1, param = 0;
+  for(int i = 0; i < count; i++) param |= !strcmp(e[i].rel, "sce_sys/param.json");
+  if(!rc && !param) rc = -1, snprintf(why, whylen, "the app's zip has no sce_sys/param.json");
+  fs_rm_rf_under(BASE_DIR, APP_NEW_DIR);   /* (a start cut off before) */
+  for(int i = 0; !rc && i < count; i++) {
+    char path[PATH_MAX], *slash;
+    snprintf(path, sizeof(path), "%s/%s", APP_NEW_DIR, e[i].rel);
+    slash = strrchr(path, '/');
+    *slash = 0;
+    int made = fs_mkdirs(path);
+    *slash = '/';
+    uint8_t *data = made ? NULL : zip_read(zip, &e[i]);
+    if(made) rc = -1, snprintf(why, whylen, "the console's storage couldn't be written");
+    else if(!data) rc = -1, snprintf(why, whylen, "the app's zip is damaged (%s)", e[i].rel);
+    else if(fs_write_file(path, data, e[i].usize)) rc = -1, snprintf(why, whylen, "%s couldn't be written", e[i].rel);
+    free(data);
+  }
+  free(zip);
+  free(e);
+  if(!rc && fs_app_install()) rc = -1, snprintf(why, whylen, "it couldn't be put in " APP_HOME);
+  if(rc) fs_rm_rf_under(BASE_DIR, APP_NEW_DIR);
+  return rc;
+}
+
+int
+software_first_app(char *why, size_t whylen) {
+  struct stat st;
+  int once = !access(APP_ONCE_FILE, F_OK);
+  if(!lstat(APP_FOLDER, &st)) {
+    if(!once) log_msg("software: Themes App is installed already, in " APP_FOLDER), mark_once();
+    return 0;
+  }
+  if(once) return snprintf(why, whylen, "it was installed once, and deleted since"), -1;
+  /* The system's record without the folder: installed by ShadowMountPlus from extended storage or a USB drive, or
+     its folder deleted without an uninstall. Never a second copy. */
+  if(!stat(APPMETA_DIR "/" APP_TITLE_ID, &st)) {
+    log_msg("software: the console has Themes App installed, not from " APP_FOLDER ": not downloading it");
+    return snprintf(why, whylen, "the console has it installed from elsewhere"), -1;
+  }
+  if(!pref_on("updates")) {
+    log_msg("software: Themes App isn't installed, and looking for updates is off: not downloading it");
+    return snprintf(why, whylen, "looking for updates is off"), -1;
+  }
+  pthread_mutex_lock(&lock);
+  int busy = sw.busy;
+  if(!busy) {
+    sw.busy = 1;
+    sw.state = S_CHECKING;
+    sw.error[0] = 0;
+    sw.done = sw.total = 0;
+  }
+  pthread_mutex_unlock(&lock);
+  if(busy) return snprintf(why, whylen, "it is busy with an update"), 2;
+  release_t r;
+  if(look(&r, why, whylen)) return finish(S_FAILED, why), 1;
+  if(!r.has_full) {
+    snprintf(why, whylen, "the newest release has no Themes App to install");
+    log_err("software: %s", why);
+    finish(found_state(&r), NULL);
+    return -1;
+  }
+  int rc = install_new_app(&r, why, whylen);
+  if(rc) {
+    static int told;   /* (once a run: a failed download is tried again every half an hour) */
+    log_err("software: Themes App couldn't be installed: %s", why);
+    if(!told++) notify("Themes App couldn't be installed: %s. The Themes tile opens PS5 Themes meanwhile.", why);
+    finish(S_FAILED, why);
+    return rc;
+  }
+  mark_once();
+  log_msg("software: Themes App %s installed in " APP_FOLDER, r.full_version);
+  toast("Themes App installed", "It appears on the home screen in a moment.");
+  finish(found_state(&r), NULL);
+  return 0;
 }
 
 void

@@ -27,9 +27,11 @@ async function renderEditor() {
     <div class="head">
       <div class="edit-title"><a class="back" href="#/library">Library</a><h1 id="edit-name">${esc(t.name)}</h1></div>
       <span class="spacer"></span>
+      <div class="head-acts">
       <button class="btn ghost" data-act="preview" data-id="${esc(t.id)}" title="A drawing of the home screen with this theme">Preview</button>
       <button class="btn ghost" data-act="export" data-id="${esc(t.id)}" id="edit-export" ${t.files || t.music ? "" : `disabled title="Add something to the theme first."`}>Export</button>
       <button class="btn primary" data-act="apply" data-id="${esc(t.id)}" id="edit-apply" ${blocked ? `disabled title="${esc(blocked)}"` : ""}>${applyLabel(t, on)}</button>
+      </div>
     </div>
     ${on ? resultBanner() : ""}
     ${isLocal() && /PlayStation/i.test(navigator.userAgent)

@@ -35,14 +35,14 @@ input[type=number]:focus-visible { box-shadow: 0 0 0 2px #fff; }
 /* The picture behind the icons, placed as a profile picture is */
 /* laid out as the Preview is: its bar and its picture straight on the backdrop, the controls in a standard panel */
 .bge-dialog { width: min(1100px, 94vw); max-height: 92vh; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
-.bge-body { display: grid; gap: 20px; grid-template-columns: auto minmax(260px, 1fr); align-items: start; }
-@media (max-width: 760px) { .bge-body { grid-template-columns: minmax(0, 1fr); } }
+.bge-body { display: grid; gap: 20px; grid-template-columns: auto minmax(16.25rem, 1fr); align-items: start; }
+@media (max-width: 47.5rem) { .bge-body { grid-template-columns: minmax(0, 1fr); } }
 #bge-canvas { max-width: 100%; height: auto; border-radius: var(--radius-lg); box-shadow: 0 30px 80px rgba(0, 0, 0, .6); cursor: grab; touch-action: none; }
 #bge-canvas:active { cursor: grabbing; }
 #bge-canvas:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .bge-side { display: grid; gap: 14px; align-content: start; }
 .bge-side.panel { background: rgba(28, 34, 48, .97); }   /* solid, as the messages are: nothing of the page shows through */
-@media (max-width: 600px) { #bge.pv-overlay { padding: 12px; place-items: start center; } .bge-dialog { max-height: calc(100vh - 24px); } }
+@media (max-width: 37.5rem) { #bge.pv-overlay { padding: 12px; place-items: start center; } .bge-dialog { max-height: calc(100vh - 24px); } }
 .bge-side .field > span { color: var(--muted); font-size: .875rem; }
 .bge-zoom { display: flex; align-items: center; gap: 10px; }
 .bge-zoom input[type=range] { flex: 1; max-width: none; }
@@ -52,31 +52,31 @@ input[type=number]:focus-visible { box-shadow: 0 0 0 2px #fff; }
 .bge-previews figure { margin: 0; display: grid; gap: 6px; justify-items: center; }
 .bge-previews canvas { border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
 .bge-previews figcaption { font-size: .75rem; color: var(--muted); }
-.icon-style .opts { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+.icon-style .opts { grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); }
 .icon-style .opt canvas { border-radius: 14px; transition: opacity .2s; }
 .icon-style .opts[aria-busy="true"] canvas { opacity: .45; }
 .istyle-busy:empty { display: none; }
-.istyle-row { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: start; }
+.istyle-row { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(13.75rem, 1fr)); align-items: start; }
 .istyle-groups { display: grid; gap: 12px; }   /* stacked: the tiles' cards get the whole width */
 .istyle-group { border: 0; margin: 0; min-width: 0; padding: 12px 14px 14px; border-radius: var(--radius); background: rgba(255, 255, 255, .04); display: grid; gap: 10px; }
-.istyle-group legend { float: left; width: 100%; padding: 0; font-size: .875rem; font-weight: 600; color: var(--text); }
+.istyle-group legend { float: left; width: 100%; padding: 0; font-size: .875rem; font-weight: 500; color: var(--text); }
 .istyle-group legend .count { margin-left: 6px; font-weight: 400; color: var(--faint); }
 .istyle-group .note { margin: 0; }
 .istyle-cat { display: grid; gap: 6px; }
 .istyle-cat > span { font-size: .75rem; color: var(--muted); }
-.icon-style .opts.istyle-tiles { grid-template-columns: repeat(auto-fill, minmax(96px, 112px)); gap: 8px; }
+.icon-style .opts.istyle-tiles { grid-template-columns: repeat(auto-fill, minmax(6rem, 7rem)); gap: 8px; }
 .istyle-tiles .opt { padding: 6px; }
 .istyle-tiles .opt b { font-size: .75rem; line-height: 1.25; }
 .istyle-tiles .opt[aria-pressed="true"]::after { top: 10px; right: 10px; width: 20px; height: 20px; background-size: 12px; }
 .istyle-tiles .opt[aria-pressed="false"] canvas { opacity: .7; }
 input[type=color] { width: 56px; height: 36px; border: 0; border-radius: 10px; background: var(--surface-strong); padding: 4px; cursor: pointer; margin-top: 8px; }
-input[type=color]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.opts { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-.opts.place { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); margin-top: 4px; }
+input[type=color]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; box-shadow: none; }
+.opts { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.375rem), 1fr)); }
+.opts.place { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.125rem), 1fr)); margin-top: 4px; }
 .opt { position: relative; display: grid; gap: 2px; justify-items: start; text-align: left; padding: 8px; border: 0; border-radius: var(--radius); cursor: pointer;
   background: rgba(255, 255, 255, .04); color: var(--text); font: inherit; transition: background .15s, box-shadow .15s, transform .18s var(--ease); }
 .opt canvas { width: 100%; height: auto; border-radius: 8px; margin-bottom: 6px; background: #000; }
-.opt b { font-size: .875rem; font-weight: 600; }
+.opt b { font-size: .875rem; font-weight: 500; }
 .opt small { font-size: .75rem; color: var(--muted); }
 .opt:hover { background: var(--surface-hover); }
 .opt:focus-visible { outline: none; background: #fff; color: #000; transform: scale(1.03); }
@@ -100,7 +100,11 @@ input[type=color]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; 
   font-family: inherit; font-size: .75rem; font-weight: 600; line-height: 1; cursor: help; vertical-align: middle;
   transition: background .15s, color .15s, transform .15s var(--ease);
 }
-.help:hover, .help:focus-visible, .help.open { background: #fff; color: #000; }
+.help:hover, .help:focus-visible, .help.open { background-color: #fff; color: #000; }
+/* The same 18px mark with a 44px area to press, on phones and touch screens; the margins keep the layout as it was. */
+@media (max-width: 44.9375rem), (pointer: coarse) {
+  .help { box-sizing: content-box; padding: 13px; margin: -13px -13px -13px -7px; background-clip: content-box; }
+}
 .tip {
   position: fixed; z-index: 90; max-width: min(340px, calc(100vw - 24px)); padding: 10px 12px; border-radius: 10px;
   background: rgba(28, 34, 48, .98); color: var(--text); font-size: .875rem; font-weight: 400; line-height: 1.45;
@@ -131,4 +135,6 @@ details[open] > :not(summary) { animation: in .2s var(--ease); }
 
 /* Focus that shows on everything a controller or keyboard can reach, not only buttons and fields */
 input[type=checkbox]:focus-visible, input[type=range]:focus-visible, summary:focus-visible, audio:focus-visible,
-a:not(.btn):focus-visible, .aspect-head h2 a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 6px; }
+.aspect-head h2 a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 6px; }
+
+@media (max-width: 44.9375rem), (pointer: coarse) { input[type=number], input[type=color] { min-height: 44px; height: 44px; } }

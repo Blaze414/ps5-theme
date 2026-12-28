@@ -15,15 +15,15 @@
 #include "api.h"
 #include "config.h"
 #include "fsguard.h"
+#include "handover.h"
 #include "http.h"
 #include "log.h"
 #include "platform.h"
 #include "prefs.h"
-#include "software.h"
 #include "running.h"
+#include "software.h"
 #include "status.h"
 #include "theme.h"
-#include "update.h"
 
 /* The shown picture, or the one named by `kind`. */
 /* Whether the request comes from a process on the console itself. */

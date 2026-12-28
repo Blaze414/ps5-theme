@@ -29,6 +29,9 @@ function consoleTexture(path, width = 0, theme = null) {
   return consolePics.get(key);
 }
 const uiIconUrl = id => `/api/ui-icon?${q({ id })}`;
+/* An icon as theme `id` (its files: `files`) has it: the console's own unless the theme changes the interface file. */
+const UI_RCO_PATH = "/system_ex/vsh_asset/Sce.PlayStation.PUI_UI3.rco";
+const themeIconUrl = (icon, id, files) => files.has(UI_RCO_PATH) ? `/api/theme/ui-icon?${q({ id, icon })}&v=${stamp}` : uiIconUrl(icon);
 /* The console's interface font, loaded once under its own name. */
 let consoleFontLoading = null;
 function consoleFont() {

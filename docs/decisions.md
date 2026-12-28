@@ -30,6 +30,7 @@ contributors weighing a change: if it undoes one of these, the reasons are here.
 - [The app starts only its own copy of the plugin](#the-app-starts-only-its-own-copy-of-the-plugin)
 - [The preview drawn twice, kept the same by a check](#the-preview-drawn-twice-kept-the-same-by-a-check)
 - [Updates checked against GitHub's checksums, not a key](#updates-checked-against-githubs-checksums-not-a-key)
+- [The app installed by the plugin, once, where ShadowMountPlus runs](#the-app-installed-by-the-plugin-once-where-shadowmountplus-runs)
 - [Sounds and music the project may ship](#sounds-and-music-the-project-may-ship)
 
 ## Overlays, never writes
@@ -117,6 +118,11 @@ The previous theme's are kept to switch back. The console's `/data` can't hard-l
 
 **Considered.** Per-file overlays (thousands of mounts, and the 88-character limit); copying at every apply (30
 seconds, with the stock look showing all that time).
+
+**Since 2.16, the copy follows the folder.** It was taken to change only with the firmware, but HENs keep files of
+their own in `/system_ex/vsh_asset`: a copy made while AniketosHEN's logo was there showed it over OnionHEN's for as long
+as a theme was on. Files added, removed or changed are now brought into the copy, at an apply that finds the folder
+uncovered (after the console restarts).
 
 **Costs.** Storage: one copy of each touched folder per firmware, and two themes' stage folders. 1 GB of the console's
 storage is always left free.
@@ -246,6 +252,24 @@ with them. It then replaces the older copies in etaHEN's and Payload Manager's f
 
 **Costs.** A copy that never answers needs `ps5-theme-stop`; a file copied in slowly has to be told apart from a
 whole one ([Challenges](challenges.md#an-update-copied-in-half)).
+
+**Since 2.13, after rest mode or at start.** On 2026-12-26 the console went down about two seconds after a running 2.08 started
+2.09 by itself, before 2.09 wrote a line; 2.09 started by hand on a fresh console ran fine. The cause is not proven.
+From 2.10 to 2.12 a running copy looked for a newer one only when it started, so an update waited for a restart or
+`ps5-theme-stop`. Now it asks for rest mode, and starts the newer copy once the console has been awake again for
+20 seconds, by the system's own power state (the new home screen starts before the console sleeps, so it says nothing
+about the wake). Not as the console goes into rest mode: with no copy running then, nothing would take the overlays
+out of the closing home screen. Rest mode is a quieter moment, not a proven cure. A copy started by hand still asks
+the running one to step aside.
+
+**Since 2.15, on trial first.** Until then the new version replaced every installed copy within seconds of starting, so
+one that didn't work destroyed what the console could go back to. Now it does so only after 2 minutes of running and
+answering, and one that never got there isn't started again until its file is put there anew. Every build carries a
+SHA-256 of itself, checked before it is started or installed. *Considered:* a program that watches over the update and
+starts the old version again by itself (one more thing running as root, and no help when the whole console goes down);
+signed builds (whoever can write the payload folders or reach the loader can start anything anyway); keeping several
+old versions. *Costs:* restarting the console in those 2 minutes counts as a failure, and a version copied by hand over
+the installed one has nothing to go back to.
 
 ## Telling files apart by identity, not content
 
@@ -416,7 +440,54 @@ write guard allows nothing else under `/data/homebrew` (see
 **Considered.** Signing releases with a key of the project's (a key to keep safe for good, and no updates at all if
 it is lost); downloads over plain HTTP (anyone on the network could swap a file).
 
-**Costs.** Whoever controls the repository's releases controls the updates; nothing installs without a press.
+**Costs.** Whoever controls the repository's releases controls the updates; no update installs without a press
+(the app's first install is the one exception, below).
+
+## The app installed by the plugin, once, where ShadowMountPlus runs
+
+**Context.** The app needs [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) to show on the home screen,
+and copying a folder to `/data/homebrew` by FTP is a step many never take. Where the app is installed, the Themes
+tile is a second icon that does the same thing worse.
+
+**Decision.** Since 2.07, the plugin looks for ShadowMountPlus at each start, the way ShadowMountPlus finds its own
+copy (the name its thread gives itself, read from the same place), or by its web API answering. Where it runs, and
+the app isn't installed (its folder isn't there, and the system has no record of it), the plugin downloads the app's install zip from the newest release, checked as an
+update is, writes the whole folder in its own folder and moves it into `/data/homebrew` by one rename; then it makes
+no tile. Without ShadowMountPlus, or while the app isn't there (offline, its automatic updates turned off, or deleted),
+the tile, as before, so there is always a way in. It is done once, remembered in `/data/ps5-theme/app-installed`
+(see [The app's first install](how-it-works.md#the-apps-first-install)).
+
+**Considered.** The app inside the plugin (the plugin's file would grow from about 3 MB to over 20, and every update
+of either would carry both); installing without ShadowMountPlus (nothing would show it on the home screen); asking
+first (the plugin has no screen of its own to ask on before the app exists, and a notification can't take an
+answer); removing a tile made before (a write the person didn't ask for; it stays until they delete it).
+
+**Costs.** One download nobody pressed for, from the same releases the updates trust. Found by its thread's name
+and its port, so a ShadowMountPlus that renames either, or starts more than three minutes after the plugin, is
+missed: then the tile is made, as without it. An app deleted after its install isn't put back. A tile made while the
+app couldn't be installed stays beside it once it is, until deleted; an app installed from another drive (or a custom
+ShadowMountPlus folder) has the tile beside it too. The system's record is all the plugin checks there: an app in a
+custom ShadowMountPlus folder that the system doesn't know yet would get a second copy.
+
+## Games' pictures and fonts only into a starting home screen
+
+**Context.** On 2026-12-21 the console went black and off shortly after a theme with games' icons and a font was
+applied with the home screen up for an hour and a half. The cause is not known.
+
+**Decision.** Overlays for games' and apps' pictures and for fonts go into the home screen only in the first 15
+seconds after it starts (`HOME_STARTING_MS`), never into a running one. Everything else applies as before.
+
+**Considered.** Leaving it: the home screen reads most of them only as it starts anyway.
+
+**Costs.** New game pictures no longer show in the Game Library or as backgrounds until rest mode, and after the
+plugin restarts they stay away until then. Not shown to prevent the shutdown.
+
+**Not live from the app, and the first minutes after boot (2.12).** 2.09 to 2.11 tried putting pictures into the
+running home screen on request: first a global switch, then an apply from the Themes App while it was in front. On
+the console (2026-12-26, 202 overlays in a home screen that had been up 4 minutes) nothing changed on screen until
+rest mode: the home screen reads game pictures as it starts. That path is gone. What stays: a home screen already
+running when the plugin starts counts as starting while the console has been up under 3 minutes (the autoloader),
+for pictures only, never the font. Before 2.08 a copy started then showed the pictures at once; this is that case.
 
 ## Sounds and music the project may ship
 

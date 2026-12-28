@@ -45,7 +45,10 @@ static atomic_int shellui_seen;     /* found at least once (for the apply's hint
 static atomic_int watched_box = -1;
 static atomic_int guard_hunting;    /* ShellUI exited moments ago: its successor is looked for, and covered, at once */
 static atomic_int shellui_between;  /* from ShellUI's exit until the next one is watched: no sandbox is touched */
+static atomic_int rest_over;        /* the console woke from rest mode and has settled (shellui_rest_over) */
 static atomic_int home_closing;     /* the system began closing the watched one: nothing goes into its /user views */
+static atomic_llong young_until;    /* a home screen there before this copy, in the first minutes after boot: pictures only (now_ms) */
+static atomic_llong starting_until; /* games' pictures and fonts may go into the watched one until then (now_ms) */
 
 static atomic_int guard_looked;     /* the guard's first look is done */
 static atomic_int records_stale;    /* the guard took overlays out: the main thread tidies the records */
@@ -321,6 +324,7 @@ in_early_box(const char *on) {
 static void
 take_out_early(int inst) {
   atomic_store(&home_closing, 1);   /* first: see mount_overlay */
+  atomic_store(&rest_over, 0);
   if(!shellui_box(inst, early_box, sizeof(early_box))) early_box[0] = 0;
   int stuck = 0, rnps_stuck = 0;
   long long t0 = now_ms();
@@ -365,6 +369,21 @@ int shellui_left_ms = LEFT_LOOK_MS;
    with 1.88, left a home screen up 24 s. */
 #define SHELLUI_UP_MS  15000
 int shellui_up_ms = SHELLUI_UP_MS;
+/* Games' pictures and fonts go only into a home screen that is just starting, never into one that has been running
+   (the user's choice, 2026-12-22, after a shutdown with them put into one up for an hour and a half). Long enough
+   for the views its sandbox gets as it starts, which settle first (VIEW_SETTLE_MS in watch.c). */
+#define HOME_STARTING_MS 15000
+int shellui_starting_ms = HOME_STARTING_MS;
+/* A copy started soon after the console booted (OnionHEN's autoloader) finds a home screen that is still starting,
+   though it is there before the copy: it counts as starting until the console has been up this long. Before 2.08 a
+   copy started then showed games' pictures at once, the font after rest mode (the user, 2026-12-26). Pictures
+   only, never the font: that stays for a home screen seen starting. The steady clock counts from boot. */
+#define BOOT_YOUNG_MS 180000
+int shellui_boot_young_ms = BOOT_YOUNG_MS;
+/* Awake this long after rest mode before a newer copy is started (shellui_rest_over). Counted from the wake, not from
+   the new home screen: on 13.42 that starts as the console goes into rest mode, about 15 s before it sleeps. */
+#define REST_SETTLE_MS 20000
+int shellui_rest_settle_ms = REST_SETTLE_MS;
 
 /* The sandboxes closing with the home screen: its own and, the apps that close with it (SHELLUI_COMPANIONS), their
    running ones. Guard thread only. */
@@ -549,7 +568,7 @@ crash_release(void) {
 
 void *
 shellui_guard(void *arg) {
-  int logged = -1, after_exit = 0, last_inst = -1, said = 0, released = 0;
+  int logged = -1, after_exit = 0, last_inst = -1, said = 0, released = 0, was_none = 0;
   unsigned long long released_start = 0;   /* (a pid can come again: the same process has the same start) */
   long long exited = 0;
   (void)arg;
@@ -566,6 +585,7 @@ shellui_guard(void *arg) {
     }
     if(pid <= 0) {
       atomic_store(&guard_looked, 1);
+      was_none = 1;
       /* Soon after it exits, a new one starts: looked for often then, so its views are covered as soon as its
          process is there (see watched_box), early enough for what it reads as it starts. */
       int soon = after_exit && mono_seconds() - exited < 30;
@@ -581,9 +601,19 @@ shellui_guard(void *arg) {
        ShellUI runs at a time. Only now does anything of ours go in. */
     unsigned long long start = plat_process_start(pid);
     int inst = newest_shellui_box();
+    /* One found where there was none is starting; one already there when this copy started is not, unless the
+       console booted a few minutes ago. */
+    int seen_starting = was_none || after_exit;
+    atomic_store(&starting_until, seen_starting ? now_ms() + shellui_starting_ms : 0);
+    long long young_ms = shellui_boot_young_ms - now_ms();
+    atomic_store(&young_until, !seen_starting && young_ms > 0 ? now_ms() + young_ms : 0);
+    was_none = 0;
     atomic_store(&watched_box, inst);
     atomic_fetch_add(&watch_gen, 1);     /* (after: see sandbox_look_begin) */
-    atomic_store(&home_closing, 0);
+    /* Only an exit the system announced is rest mode; one it didn't is a crash. */
+    int resting = atomic_exchange(&home_closing, 0) && after_exit;
+    int slept = 0;               /* seen not awake since */
+    long long awake_since = 0;   /* and awake again since (now_ms) */
     atomic_store(&shellui_between, 0);   /* (after: its own sandbox is the watched one first) */
     atomic_store(&guard_hunting, 0);
     atomic_store(&guard_looked, 1);
@@ -610,6 +640,18 @@ shellui_guard(void *arg) {
         else if(!clear_since) clear_since = now_ms();
         else if(now_ms() - clear_since >= shellui_called_off_ms) called_off(), clear_since = 0;
         closing = now_closing;
+        int power = resting ? plat_power_state() : 0;
+        if(resting && power != PLAT_AWAKE) {
+          if(!slept) log_msg("the console is in rest mode (power state %d)", power);
+          slept = 1;
+          awake_since = 0;
+        } else if(resting && slept && !awake_since) {
+          awake_since = now_ms();
+        } else if(resting && slept && now_ms() - awake_since >= shellui_rest_settle_ms) {
+          resting = 0;
+          log_msg("the console has been awake for %d s after rest mode", shellui_rest_settle_ms / 1000);
+          atomic_store(&rest_over, 1);
+        }
       }
       if(left_look && now_ms() >= left_look) {
         left_look = 0;
@@ -617,7 +659,10 @@ shellui_guard(void *arg) {
       }
       if(inst < 0 && !(look % (5000 / EXIT_LOOK_MS))) atomic_store(&watched_box, inst = newest_shellui_box());
     }
+    atomic_store(&rest_over, 0);
     atomic_store(&shellui_between, 1);   /* first: nothing goes into any sandbox until the next one runs */
+    atomic_store(&starting_until, 0);
+    atomic_store(&young_until, 0);
     atomic_store(&watched_box, -1);      /* nor more into this one (see mount_overlay in apply.c) */
     /* How long it was up, by the longer of two clocks: the steady one may stand still while the console sleeps in
        rest mode, and the console's own is set from the network after it starts (set back, it says less). */
@@ -639,9 +684,13 @@ shellui_guard(void *arg) {
 
 /* What the main thread asks. */
 int shellui_found(void)          { return atomic_load(&shellui_seen); }
+int shellui_starting(void)       { return now_ms() < atomic_load(&starting_until); }
+int shellui_young(void)          { return now_ms() < atomic_load(&young_until); }
 int shellui_looked(void)         { return atomic_load(&guard_looked); }
 int shellui_hunting(void)        { return atomic_load(&guard_hunting); }
 int shellui_records_stale(void)  { return atomic_exchange(&records_stale, 0); }
 int shellui_replan_due(void)     { return atomic_exchange(&replan_now, 0); }
 int shellui_replan_pending(void) { return atomic_load(&replan_now); }
+int shellui_closing(void)        { return atomic_load(&home_closing); }
+int shellui_rest_over(void)      { return atomic_exchange(&rest_over, 0); }
 unsigned shellui_up_exits(void)  { return atomic_load(&up_exits); }

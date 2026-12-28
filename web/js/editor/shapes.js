@@ -2,7 +2,7 @@
 
 /* ---- Corner shapes: the interface's shape list (rcoShapes) ---- */
 const SHAPE_NAMES = {
-  "borderRadiusRatio": "Overall multiplier", "bar.fill": "Bars",
+  "borderRadiusRatio": "All corners", "bar.fill": "Bars",
   "slider.thumb": "Slider handles", "slider.thumb.focused": "Slider handles, selected", "button.fill": "Buttons",
   "button.indicator.fill": "Button indicators", "checkbox.stroke": "Checkboxes", "dialog.fill": "Dialogs",
   "key-guide.fill": "Button guides", "menu.fill": "Menus", "menu.item.fill": "Menu items", "switch.track": "Switches",
@@ -243,7 +243,9 @@ async function rcoLookup() {
       hits = all.slice(0, 24); more = all.length - hits.length;
       if (!hits.length) { $("#rco-lookup-result").innerHTML = ""; return; }
     } else {
-      hits = /^\d+$/.test(text) ? key.filter(k => k.n === +text) : key.filter(k => k.pic.id.toLowerCase().includes(text)).slice(0, 24);
+      /* A whole name (the Control Center's picks) shows just that picture, not every name that contains it. */
+      const exact = key.filter(k => k.pic.id.toLowerCase() === text);
+      hits = /^\d+$/.test(text) ? key.filter(k => k.n === +text) : exact.length ? exact : key.filter(k => k.pic.id.toLowerCase().includes(text)).slice(0, 24);
     }
     html = hits.length ? `${text ? "" : `<p class="note">Pictures this theme changes:</p>`}<div class="rows">${hits.map(k => {
       const f = k.pic.files[0], mine = changed.get(k.path).get(`${f.el}\t${f.attr}`), rep = isChanged(k);

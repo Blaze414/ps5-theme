@@ -8,6 +8,14 @@
 #include "gfx/font_format.hpp"
 #include "themes/outline.hpp"
 
+#include <atomic>
+
+// stb asserts on a damaged font, which would end the app: note it instead, and give the font up (bake_font).
+namespace
+{
+std::atomic<bool> g_bad_font{false}; // (atomic: main.cpp and the live preview both bake)
+}
+#define STBTT_assert(x) ((x) ? (void)0 : g_bad_font.store(true))
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
 #pragma GCC diagnostic push
@@ -20,6 +28,7 @@
 #pragma GCC diagnostic pop
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <utility>
 
@@ -111,13 +120,27 @@ void add_codepoints(std::string_view text, std::vector<int> &out)
 
 std::string bake_font(std::string_view ttf, std::vector<int> codepoints)
 {
-    const auto *data = reinterpret_cast<const unsigned char *>(ttf.data());
     if (ttf.size() < 12)
         return {};
+    // stb reads where the file says to, unchecked: a tail of zeros takes the short overruns of a damaged file.
+    std::string padded(ttf);
+    padded.append(1u << 20, '\0');
+    const auto *data = reinterpret_cast<const unsigned char *>(padded.data());
     stbtt_fontinfo font;
+    g_bad_font.store(false);
     const int offset = stbtt_GetFontOffsetForIndex(data, 0);
     if (offset < 0 || !stbtt_InitFont(&font, data, offset))
         return {};
+    // TrueType: every glyph must start inside the file (the plugin's check has sized loca itself).
+    for (int i = 0; font.cff.size == 0 && i < font.numGlyphs; ++i)
+    {
+        const unsigned char *at = data + font.loca + i * (font.indexToLocFormat ? 4 : 2);
+        const std::uint64_t offset = font.indexToLocFormat
+                                         ? std::uint64_t{at[0]} << 24 | at[1] << 16 | at[2] << 8 | at[3]
+                                         : 2u * (at[0] << 8 | at[1]);
+        if (font.glyf + offset >= ttf.size())
+            return {};
+    }
     codepoints.push_back(' ');
     std::sort(codepoints.begin(), codepoints.end());
     codepoints.erase(std::unique(codepoints.begin(), codepoints.end()), codepoints.end());
@@ -135,6 +158,8 @@ std::string bake_font(std::string_view ttf, std::vector<int> codepoints)
         stbtt_GetCodepointHMetrics(&font, cp, &advance, &bearing);
         g.advance = static_cast<float>(advance) * scale;
         glyph_sdf(font, glyph, scale, g);
+        if (g_bad_font.load())
+            return {};
         glyphs.push_back(std::move(g));
     }
 
@@ -184,6 +209,8 @@ std::string bake_font(std::string_view ttf, std::vector<int> codepoints)
     header.glyph_count = static_cast<std::uint32_t>(glyphs.size());
     header.kern_count = static_cast<std::uint32_t>(kerns.size());
 
+    if (g_bad_font.load())
+        return {};
     std::string out;
     put(out, header);
     std::sort(glyphs.begin(), glyphs.end(), [](const Baked &a, const Baked &b) { return a.codepoint < b.codepoint; });

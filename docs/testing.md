@@ -7,7 +7,7 @@ tests/host/run.sh
 ```
 
 Builds the real plugin sources for Linux with AddressSanitizer and UBSan and
-runs 92 end-to-end tests against a fake console tree in a privileged
+runs 93 end-to-end tests against a fake console tree in a privileged
 container. GitHub Actions runs them on every push and pull request, with
 mounts emulated and under ThreadSanitizer too, along with the codec checks
 and the fuzzing below (see [Building](building.md#continuous-integration)).
@@ -105,8 +105,15 @@ To try a release on a console of your own, see
   `.elf` in PS5 Payload Manager's folders or the plugin's own update folder:
   the program sent to a stand-in for the ELF loader, the hand-over, keeping
   the overlays, a copy that isn't newer stepping aside, the hand-over at boot
-  (the old copy steps aside before putting the theme back), and no hand-over
-  to a copy that has gone; older copies installed in etaHEN's folder and in
+  (the old copy steps aside before putting the theme back), a newer copy found
+  while running only announced, then started after the wake from rest mode
+  but not before the console sleeps, nor after a
+  crash of the home screen, no stepping aside while the home screen closes,
+  and no hand-over to a copy that has gone; a damaged or unsealed copy never
+  started, and the newest good one taken instead; a new version that dies
+  before it has proved itself leaving the installed copies alone and not
+  started again until put there anew; a file changed after it was checked
+  making no difference; older copies installed in etaHEN's folder and in
   both of Payload Manager's layouts (`payloads/<name>/` and
   `payloads/local/<name>/`) replaced by the running version, with
   Payload Manager's `meta.json` unchanged; a copy the write guard refuses
@@ -285,7 +292,7 @@ that crash or hang are saved in `tests/fuzz/out/`.
 app/build.sh check
 ```
 
-The Themes App's checks, run by hand before each app build (not yet on every push). They build the app's own code
+The Themes App's checks (`app/build.sh check`), run on every push and before each app build. They build the app's own code
 for the PC with AddressSanitizer and UBSan (`app/tests/core_check.cpp`): the JSON reader, the status and the HTTP
 exchange, against a stand-in plugin on the PC's own `127.0.0.1`, and the thread that asks it; actions, pages and
 the activity list; starting the plugin (the copy's SHA-256, a loader that closes early); the console's game list

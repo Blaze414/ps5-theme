@@ -7,7 +7,7 @@
   --surface-strong: rgba(255, 255, 255, .14);
   --text: #ffffff;
   --muted: rgba(255, 255, 255, .64);
-  --faint: rgba(255, 255, 255, .40);
+  --faint: rgba(255, 255, 255, .56);   /* 6.5:1 on --bg (was .40, 3.7:1) */
   --blue: #1f7cf0;
   --ok: #3fcf8e;
   --warn: #f5b440;
@@ -17,18 +17,14 @@
   --ease: cubic-bezier(.2, .8, .2, 1);
   color-scheme: dark;
 }
-@media (min-width: 1600px) { html { font-size: 18px; } }
+@media (min-width: 100rem) { html { font-size: 18px; } }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body {
   min-height: 100vh;
   color: var(--text);
-  background:
-    radial-gradient(1400px 720px at 88% -18%, rgba(34, 72, 140, .55), rgba(34, 72, 140, 0) 62%),
-    radial-gradient(900px 560px at -12% 112%, rgba(18, 40, 84, .7), rgba(18, 40, 84, 0) 60%),
-    var(--bg);
-  background-attachment: fixed;
+  background: var(--bg);
   font: 400 1rem/1.5 "SST", "SST Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   letter-spacing: .005em;
   -webkit-font-smoothing: antialiased;
@@ -36,7 +32,12 @@ body {
 button, input, select { font: inherit; color: inherit; }
 a { color: inherit; }
 img { display: block; }
-:focus { outline: none; }
+/* Browsers' own ring stays for any control without a focus style of its own (those below set theirs, and win);
+   only a click or tap, which isn't keyboard or controller focus, shows nothing. */
+:focus:not(:focus-visible) { outline: none; }
+/* ...except the controls that draw their own focus (the white fill, or a white ring), which must not get a second one. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+:where(.brand, .gear, .back, .btn, .help, .opt, .nav-item, .nav-more, .step, .choice, .tile, .switch, .fold > summary, .settings-list a, .toast .x, input:not([type=checkbox]), select):focus-visible { outline: none; }
 [hidden] { display: none !important; }
 /* No text cursor outside the fields: focus moves to the page on navigation,
    and some browsers draw a caret in plain text then. */
@@ -44,7 +45,8 @@ body { caret-color: transparent; }
 input, textarea, [contenteditable] { caret-color: auto; }
 
 .wrap { max-width: 1520px; margin: 0 auto; padding: 0 16px; }
-@media (min-width: 720px) { .wrap { padding: 0 40px; } }
+@media (min-width: 45rem) { .wrap { padding: 0 40px; } }
+main.wrap { padding-top: 28px; padding-bottom: 96px; }
 
 /* Top bar */
 header {
@@ -53,13 +55,13 @@ header {
   -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
 }
 .bar { display: flex; align-items: center; gap: 16px; min-height: 72px; padding: 10px 0; }
-.brand { display: flex; align-items: center; gap: 12px; font-size: 1.125rem; font-weight: 500; text-decoration: none; border-radius: 12px; padding: 4px 8px 4px 4px; margin-left: -4px; }
+.brand { display: flex; align-items: center; min-height: 44px; gap: 12px; font-size: 1.125rem; font-weight: 500; text-decoration: none; border-radius: 12px; padding: 4px 8px 4px 4px; margin-left: -4px; }
 .brand img { width: 30px; height: 30px; border-radius: 8px; }
 .brand:focus-visible { background: #fff; color: #000; }
-@media (max-width: 719px) { header { position: static; } }
+@media (max-width: 44.9375rem) { header { position: static; } }
 /* What the console shows now, as plain text: it isn't a button, so it doesn't look like one. */
 .now { margin-left: auto; min-width: 0; font-size: .875rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.now b { color: var(--text); font-weight: 600; }
+.now b { color: var(--text); font-weight: 500; }
 /* Settings, where the console has it: a gear at the top right that turns white when selected. */
 .gear { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--muted);
   transition: background .15s, color .15s, transform .15s var(--ease); }
@@ -79,7 +81,7 @@ h2 { font-size: 1.0625rem; margin: 0; font-weight: 500; }
 /* Buttons: pills that go white when focused, as on the console */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 44px; padding: 0 22px; border-radius: 999px; border: 0;
+  min-height: 44px; padding: 0 22px; border-radius: 12px; border: 0;
   background: var(--surface-strong); color: var(--text); cursor: pointer;
   font-weight: 500; text-decoration: none; white-space: nowrap;
   transition: transform .18s var(--ease), background .15s, color .15s, box-shadow .18s;
@@ -101,6 +103,10 @@ h2 { font-size: 1.0625rem; margin: 0; font-weight: 500; }
 .btn.danger:focus-visible { color: #c62f27; }
 .btn[disabled] { opacity: .35; cursor: default; transform: none; }
 .btn.sm { min-height: 36px; padding: 0 14px; font-size: .875rem; }
+/* 44px high where fingers or a controller aim (phones, and any touch screen); a mouse keeps the denser 36. */
+@media (max-width: 44.9375rem), (pointer: coarse) { .btn.sm { min-height: 44px; } }
+/* On a narrow phone the status wraps rather than being cut off. */
+@media (max-width: 29.9375rem) { .now { white-space: normal; text-align: right; overflow: visible; } }
 /* A few choices side by side (aria-pressed). Focus is white, as on the console, so the chosen one is told by its
    tick and blue ring, which stay when it is focused. */
 .btn.chip { background: transparent; color: var(--muted); }
@@ -113,7 +119,7 @@ h2 { font-size: 1.0625rem; margin: 0; font-weight: 500; }
 .btn.chip[aria-pressed="true"]:focus-visible { background: #fff; color: #000; box-shadow: inset 0 0 0 2px var(--blue), 0 0 0 2px #fff, 0 10px 28px rgba(0, 0, 0, .5); }
 
 input[type=text], input[type=search], select {
-  min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0;
+  min-height: 44px; padding: 0 18px; border-radius: 12px; border: 0;
   background: var(--surface-strong); width: 100%; transition: box-shadow .15s;
 }
 /* Our own arrow, inset from the rounded end like the text is. */
@@ -129,7 +135,7 @@ input[type=range] { accent-color: var(--blue); width: 100%; max-width: 280px; }
 label.field, div.field { display: grid; gap: 8px; font-size: .875rem; color: var(--muted); }
 div.field > span:first-child { font-size: .875rem; color: var(--muted); }   /* a field's name, as on the ones with a box */
 
-.tag { font-size: .75rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; background: var(--surface-strong); color: var(--muted); }
+.tag { font-size: .8125rem; font-weight: 500; padding: 3px 10px; border-radius: 8px; white-space: nowrap; background: var(--surface-strong); color: var(--muted); }
 .tag.on { background: var(--blue); color: #fff; }
 .tag.warn { color: var(--danger); }
 

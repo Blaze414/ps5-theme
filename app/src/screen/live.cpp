@@ -13,6 +13,8 @@
 #include <chrono>
 #include <cstdio>
 
+extern "C" int font_check_mem(const std::uint8_t *buf, std::size_t n, char *why, std::size_t len); // src/font.c
+
 namespace screen
 {
 namespace
@@ -140,7 +142,13 @@ void Live::work()
             const std::string console = index.font.empty() ? std::string() : "/api/asset?path=" + themes::query_value(index.font);
             if (out->scene.font != console)
                 if (const auto own = read_(out->scene.font, 8u << 20))
-                    out->font = bake_font(*own, codepoints);
+                    {
+                    // The plugin's own check (src/font.c): a cut short or damaged file gets the console's font.
+                    char why[200];
+                    if (font_check_mem(reinterpret_cast<const std::uint8_t *>(own->data()), own->size(), why,
+                                       sizeof why) == 0)
+                        out->font = bake_font(*own, codepoints);
+                }
             if (out->font.empty() && !console.empty())
             {
                 if (console_font_.empty())

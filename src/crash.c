@@ -20,9 +20,9 @@
 #include "crash.h"
 #include "config.h"
 #include "fsguard.h"
+#include "handover.h"
 #include "log.h"
 #include "platform.h"
-#include "update.h"
 
 
 #define ALTSTACK_SIZE (64 * 1024)

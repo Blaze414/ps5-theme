@@ -1,27 +1,27 @@
 /* Edit page: the way back, the theme's name as the title; the list of the theme's parts beside the part being
    changed, as in the console's Settings. On a phone the list comes first and a part opens on its own. */
 .back { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; font-size: .9375rem;
-  padding: 6px 12px 6px 8px; margin-left: -8px; border-radius: 999px; transition: background .15s, color .15s; }
+  padding: 6px 12px 6px 8px; min-height: 44px; margin-left: -8px; border-radius: 12px; transition: background .15s, color .15s; }
 .back:hover { color: var(--text); background: var(--surface-hover); }
 .back:focus-visible { outline: none; background: #fff; color: #000; }
 .back::before { content: "‹"; font-size: 1.375rem; line-height: 1; margin-top: -2px; }
 .edit-title { display: grid; gap: 2px; min-width: 0; }
 .edit-title h1 { overflow-wrap: anywhere; }
 .editor { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); scroll-margin-top: 88px; }
-@media (min-width: 900px) {
-  .editor { grid-template-columns: 300px minmax(0, 1fr); align-items: start; }
+@media (min-width: 56.25rem) {
+  .editor { grid-template-columns: 18.75rem minmax(0, 1fr); align-items: start; }
   .secnav { position: sticky; top: 88px; max-height: calc(100vh - 104px); overflow-y: auto; }
   .list-back { display: none !important; }
 }
-@media (max-width: 899px) {
+@media (max-width: 56.1875rem) {
   .editor.picked .secnav, .editor:not(.picked) .pane { display: none; }
 }
 .secnav { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .18) transparent; }
 .secnav { display: grid; gap: 2px; padding: 8px; border-radius: var(--radius-lg); background: var(--surface); align-content: start; }
 .nav-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 10px 4px;
-  font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+  font-size: .8125rem; font-weight: 500; color: var(--muted); }
 .nav-more { border: 0; background: transparent; color: var(--muted); font: inherit; letter-spacing: .02em; text-transform: none;
-  font-weight: 500; font-size: .8125rem; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+  font-weight: 500; font-size: .8125rem; padding: 4px 10px; min-height: 44px; border-radius: 12px; cursor: pointer; }
 .nav-more:hover { color: var(--text); background: var(--surface-hover); }
 .nav-more:focus-visible { outline: none; background: #fff; color: #000; }
 .nav-hint { margin: 0; padding: 0 10px 6px; font-size: .8125rem; color: var(--faint); }
@@ -42,18 +42,18 @@
 .nav-thumb .ci-fb { display: contents; }
 .nav-item:focus-visible .nav-thumb { box-shadow: 0 0 0 2px #000 inset; }
 .nav-text { display: grid; min-width: 0; }
-.nav-name { font-size: .9375rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-name { font-size: .9375rem; font-weight: 500; overflow-wrap: anywhere; }   /* wraps, never cut: large text and 320px phones */
 .nav-status { font-size: .8125rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-item.on .nav-status { color: var(--muted); }
+.nav-item.on:not(:focus-visible) .nav-status { color: var(--muted); }
 .nav-item.on .nav-status::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); margin: 0 6px 1px 0; }
-.pane { display: grid; gap: 14px; min-width: 0; align-content: start; }
+.pane { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; }   /* the column may shrink: the widest item used to set it, past a phone's edge */
 .pane h2[tabindex] { outline: none; }
 .pane-title { grid-column: 1 / -1; font-size: 1.0625rem; font-weight: 500; }
-.panel.start { display: grid; gap: 8px; box-shadow: inset 3px 0 0 var(--blue); }
+.panel.start { display: grid; gap: 8px; }
 .panel.start h2 { font-size: 1.0625rem; font-weight: 500; }
 .panel.start ol { margin: 0; padding-left: 1.3em; display: grid; gap: 6px; color: var(--muted); font-size: .9375rem; }
 .panel.start a { color: var(--text); }
-.steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.steps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 6px; }
 .step { display: grid; gap: 2px; padding: 12px 16px; border-radius: var(--radius); background: var(--surface); text-decoration: none;
   font-weight: 500; transition: background .15s, transform .18s var(--ease); }
 .step .note { font-weight: 400; font-size: .8125rem; }
@@ -76,10 +76,32 @@
 .form-title h2 { font-size: 1.25rem; font-weight: 500; }
 
 /* Phones: the page's buttons share the row evenly instead of wrapping one by one */
-@media (max-width: 600px) {
+@media (max-width: 37.5rem) {
   .head > .btn { flex: 1 1 auto; }
   .head .spacer { flex-basis: 100%; height: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* On a phone (not a landscape one, nor at very large text) the editor's three actions sit in a bar at the bottom, where
+   the thumb is, and the top bar stays in view: the way a phone's own apps are laid out. Elsewhere they stay in the page. */
+.head-acts { display: contents; }
+/* The save bar floats over the page's end: a control focused by keyboard is scrolled clear of it. */
+html:has(#savebar:not([hidden])) { scroll-padding-bottom: 96px; }
+@media (min-width: 20rem) and (max-width: 44.9375rem) and (min-height: 30rem) {
+  html { scroll-padding-top: 72px; scroll-padding-bottom: 96px; }
+  html:has(#savebar:not([hidden])) { scroll-padding-bottom: 176px; }   /* above the action bar and the save bar */
+  header { position: sticky; }
+  .bar { min-height: 56px; padding: 4px 0; }
+  .head-acts { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 8px; position: fixed; z-index: 25; left: 0; right: 0; bottom: 0;
+    padding: 8px max(16px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: var(--bg); box-shadow: 0 -1px 0 rgba(255, 255, 255, .08); }
+  .head-acts .btn { width: 100%; padding: 0 8px; }
+  main:has(.head-acts) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+  body:has(.head-acts) .toasts { bottom: calc(88px + env(safe-area-inset-bottom)); }
+  body:has(.head-acts) #savebar { bottom: calc(88px + env(safe-area-inset-bottom)); }
+  body:has(.head-acts):has(#savebar:not([hidden])) .toasts { bottom: calc(160px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 56.1875rem) { .head:has(~ .editor.picked) .edit-title { display: none; } }   /* a part is open: its own Back is the only one */
+@media (max-width: 56.1875rem) { .head:has(~ .editor.picked) { margin-bottom: 0; } }

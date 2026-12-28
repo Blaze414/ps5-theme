@@ -46,8 +46,21 @@ want.
   games and apps it has and when each was used last, which the preview's home
   screen is drawn from, since 1.89; only read), and the list of allowed devices
   (their kind of device, address and dates; never their keys).
-- **Nothing outside your network.** The plugin sends nothing over the
-  internet.
+- **What goes out to the internet.** Only requests to GitHub for this
+  project's newest release and its files, over HTTPS with the server's
+  certificate checked. They name the plugin's version and nothing about you or
+  your console. The plugin looks when the Themes App asks (by itself at most
+  once a day, or when you press **Check Now**) and installs an update only when
+  you press Install. One case needs no press: since 2.07, where ShadowMountPlus
+  runs and the Themes App isn't installed, the plugin downloads and installs it
+  once (while the download fails, it asks again every 30 minutes). **Check for updates automatically** (the manager's Settings > About, or the
+  app's Settings) stops the looks it makes by itself and that first install.
+  It is on until you turn it off, so the first install can happen before you
+  reach the switch.
+
+  A download must match the size and SHA-256 GitHub lists for it, and the plugin's own seal (since 2.15). That shows
+  the file arrived as listed, not who published it: whoever can publish a
+  release in this repository decides what these updates install.
 
 **Why this matters:** to mount overlays, the plugin runs as root, with
 system-level rights and outside the console's sandbox. A memory bug in the
@@ -66,11 +79,14 @@ console with those rights. So that code gets the most testing.
   checks go through it too. Mix and match copies files only between themes, under
   `/data/ps5-theme/themes/`, each path checked as an upload's is and kept
   inside its theme's folder. The exceptions are the plugin bringing its own older
-  installed copies in etaHEN's and PS5 Payload Manager's folders up to date
-  after an update, and the Themes App's own update (since 2.03: only its
+  installed copies in etaHEN's, OnionHEN's and PS5 Payload Manager's folders up to date
+  after an update, the Themes App's own update (since 2.03: only its
   `eboot.bin` and `assets/` in `/data/homebrew/PPSA97103/`, never its
-  `sce_sys` or `sce_module`); both are limited to those files and checked
-  the same way. The Themes App itself writes only its one settings file.
+  `sce_sys` or `sce_module`), and its first install where ShadowMountPlus
+  runs (since 2.07: the whole folder, written in `/data/ps5-theme/` and moved
+  to `/data/homebrew/PPSA97103` by one rename, only while nothing is there,
+  each name checked to stay inside it); all are limited to those files and
+  checked the same way. The Themes App itself writes only its one settings file.
 - Themes are read-only overlays held in memory, so a restart always brings
   back the stock console.
 - The storage the plugin writes to is the console's own, shared with saves,

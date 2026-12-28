@@ -13,6 +13,7 @@ int locked_copy_version(int *seconds_before);   /* as the copy holding the lock 
 /* One request to the copy answering on this console's web port (`out`: its reply); 0 on a 200 reply. */
 int local_request(const char *method, const char *path, char *out, size_t size);
 int title_mount_point(const char *on);
+int font_mount_point(const char *on);   /* a sandbox view of the fonts folder */
 /* A font of ours is in a home screen's sandbox, where it is in use while the home screen runs: no stop then (1: one is,
    or it can't be told). */
 int home_screen_font(void);

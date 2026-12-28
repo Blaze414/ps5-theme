@@ -37,7 +37,7 @@
 #include "platform.h"
 #include "running.h"
 
-/* Which version this is: the plugin of a newer version puts its own copy in place of this one (update.c). */
+/* Which version this is: the plugin of a newer version puts its own copy in place of this one (installed.c). */
 __attribute__((used)) static const char stop_marker[] = STOP_MARKER PLUGIN_VERSION ":" TITLE_ID;
 
 #define STOP_WAIT_SECONDS 120

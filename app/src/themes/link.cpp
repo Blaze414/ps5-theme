@@ -316,6 +316,7 @@ void Link::send_apply(const std::string &id)
     }
     view_.applying = false;
     view_.notice = reply ? error_text(reply->body, "PS5 Themes couldn't apply that theme.") : kNoAnswer;
+    view_.notice_trouble = true;
     ++view_.notice_id;
     apply_open_ = false;
     const int took = static_cast<int>(now_ms() - apply_start_ms_);
@@ -354,9 +355,10 @@ void Link::send(const Job &job)
             e.pending = false;
             e.failed = !done;
         });
-        if (!done)
+        if (!done || storage) // (what was freed is said too)
         {
             view_.notice = detail;
+            view_.notice_trouble = !done;
             ++view_.notice_id;
         }
     }
@@ -495,6 +497,9 @@ void Link::poll()
                 e.pending = false;
                 e.failed = true;
             });
+            view_.notice = pending_name_ + ": PS5 Themes stopped answering before it said how the apply went.";
+            view_.notice_trouble = true;
+            ++view_.notice_id;
         }
         return;
     }
@@ -536,6 +541,14 @@ void Link::poll()
         const std::string &result = snapshot->result;
         const std::string first = first_sentence(result);
         const bool reported = (apply_seen_ || moved) && !result.empty();
+        // Whether it is on the console now, from the status itself rather than the result's wording.
+        const bool failed = !reported || snapshot->applied != (apply_id_ == "none" ? std::string() : apply_id_);
+        if (failed) // all of the reason, not its first sentence
+        {
+            view_.notice = reported ? result : pending_name_ + ": PS5 Themes didn't report on it. Settings, Log says what it did.";
+            view_.notice_trouble = true;
+            ++view_.notice_id;
+        }
         change_entry(apply_entry_, [&](Entry &e) {
             e.title = reported ? first : pending_name_ + ": PS5 Themes didn't report on it";
             e.detail = !reported ? "It took the request, but its last result didn't change. Settings, Log says "
@@ -543,8 +556,7 @@ void Link::poll()
                        : after_first_sentence(result);
             e.took_ms = took;
             e.pending = false;
-            // Whether it is on the console now, from the status itself rather than the result's wording.
-            e.failed = !reported || snapshot->applied != (apply_id_ == "none" ? std::string() : apply_id_);
+            e.failed = failed;
         });
     }
     view_.snapshot = std::move(snapshot);

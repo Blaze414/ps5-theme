@@ -56,6 +56,7 @@ void api_assets(request_t *req);
 void api_app_db(request_t *req);
 void api_get_asset(request_t *req);
 void api_ui_icon(request_t *req);
+void api_theme_ui_icon(request_t *req);
 void api_texture(request_t *req);
 void api_texture_picture(request_t *req);
 void api_theme_picture(request_t *req);
@@ -98,5 +99,7 @@ void part_name(char *out, size_t size, const char *dst);
 int  receive_upload(request_t *req, const char *part, uint32_t *crc_out, char crc_hex[9]);
 int  place_upload(request_t *req, const char *id, const char *part, const char *dst, uint32_t crc,
                   uint64_t *size, int keep, uint64_t length);
+
+extern int upload_grace_s;   /* see upload.c */
 
 #endif

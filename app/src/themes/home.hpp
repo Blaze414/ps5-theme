@@ -66,6 +66,7 @@ struct Scene
     std::string background, artwork;     // addresses; artwork: the look's, over the top
     std::string hub_name, hub_button;    // a game's or app's name and Play or Start; empty for a console tile
     std::string font;                    // the font's address: the theme's, else the console's TrueType SST
+    std::string cc_icons;                // where the theme's own Control Center icons are (the name goes after); or empty
     std::string cc_top, cc_bottom;       // the look's Control Center pieces, full size; empty when none
     std::vector<std::string> looks;      // the looks whose artwork the theme changes, "default", "ps" to "ps4"
 };

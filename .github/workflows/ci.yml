@@ -3,7 +3,7 @@
 # raced by a thread swapping folders for links, the codec
 # cross-checks, a short fuzz of every parser, the PS5 build (which fails if the
 # plugin calls one of the SDK's system call stubs that hide a failure) with its files
-# attached to the run, a second build from nothing that must match it byte for
+# attached to the run, the Themes App's checks, a second build from nothing that must match it byte for
 # byte, and the repository checks (docs links, the version everywhere).
 name: CI
 
@@ -122,6 +122,15 @@ jobs:
             build/ps5-theme-stop.elf
             build/SHA256SUMS
           if-no-files-found: error
+
+  app:
+    name: Themes App checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The app's code on the PC, with AddressSanitizer and UBSan, and its QR codes read back
+        run: app/build.sh check
 
   checks:
     name: Docs links, version and includes

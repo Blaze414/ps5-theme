@@ -28,8 +28,8 @@
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 
-#include "config.h"
 #include "https.h"
+#include "config.h"
 #include "platform.h"
 
 #ifndef MSG_NOSIGNAL

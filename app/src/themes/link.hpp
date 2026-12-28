@@ -86,7 +86,8 @@ class Link
         std::shared_ptr<const Snapshot> snapshot; // the last status that came; null until one did
         bool applying = false;  // a theme is on its way: asked for, or being applied
         bool busy = false;      // an action is waiting or being sent
-        std::string notice;     // why the last request was refused, if it was
+        std::string notice; // why the last request was refused, if it was
+        bool notice_trouble = true; // false: a result worth saying, not a failure
         unsigned notice_id = 0; // changes with each notice
         // The pages, null until read. A switch shows its new state at once; the page read after it says what is
         // true, and puts it back if the plugin refused.

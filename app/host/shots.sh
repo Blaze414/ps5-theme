@@ -26,7 +26,7 @@ export -f compile
 { find "$K/src" \( -name '*.cpp' -o -name '*.c' \) ! -path "$K/src/platform/*" ! -path "$K/src/runtime/*" \
     ! -path "$K/src/app/*" ! -path "$K/src/demo/*" ! -path "$K/src/concepts/*" ! -path "$K/src/themes/*" \
     ! -path "$K/src/screen/*" ! -name main.cpp
-  ls /app/themes/*.cpp /app/screen/*.cpp /host/shots.cpp "$K/host/platform_host.cpp"; } |
+  ls /app/themes/*.cpp /app/screen/*.cpp /host/shots.cpp "$K/host/platform_host.cpp" /plugin/font.c; } |
   xargs -P "$(nproc)" -I{} bash -c 'compile {}'
 clang++ /tmp/o/*.o -o /tmp/shots -lEGL -lGL -lpthread
 # The kit's shaders say GLSL 4.60; Ubuntu 24.04's llvmpipe offers 4.50 but runs them.

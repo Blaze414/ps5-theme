@@ -328,22 +328,62 @@ api_get_asset(request_t *req) {
 }
 
 /* The manager draws its list of a theme's parts with the console's own icons (iconid_*), read from the console's
-   copy of its main interface file: a theme's version of the file is never used for them, and nothing is written. */
+   copy of its main interface file. The Control Center's icons are drawn from the theme's copy of that file where it
+   has one, so a picture chosen there is seen. Nothing is written. */
 #define UI_RCO "/system_ex/vsh_asset/Sce.PlayStation.PUI_UI3.rco"
+static int
+ui_icon_id(const char *id) {
+  return !strncmp(id, "iconid_", 7) && id[7] && strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_") == strlen(id);
+}
+
+static const char *
+ui_icon_type(const uint8_t *d, size_t n) {
+  static const uint8_t png_sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+  return n >= 8 && !memcmp(d, png_sig, 8) ? "image/png" : "image/svg+xml";
+}
+
 void
 api_ui_icon(request_t *req) {
   char id[64], stock[PATH_MAX];
   uint8_t *d;
   size_t n;
   get_param(req->query, "id", id, sizeof(id));
-  if(strncmp(id, "iconid_", 7) || !id[7] || strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_") != strlen(id)) {
-    return respond_error(req->fd, 400, "not an interface icon");
-  }
+  if(!ui_icon_id(id)) return respond_error(req->fd, 400, "not an interface icon");
   stock_path(UI_RCO, stock, sizeof(stock));
   if(rco_icon(stock, id, &d, &n)) return respond_error(req->fd, 404, "no such icon on this firmware");
-  static const uint8_t png_sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-  respond_icon(req->fd, n >= 8 && !memcmp(d, png_sig, 8) ? "image/png" : "image/svg+xml", d, n);
+  respond_icon(req->fd, ui_icon_type(d, n), d, n);
   free(d);
+}
+
+/* The icon as theme `id` has it, or the console's own where the theme doesn't change the file. */
+void
+api_theme_ui_icon(request_t *req) {
+  char id[128], icon[64], dst[PATH_MAX], stock[PATH_MAX];
+  uint8_t *d;
+  size_t n;
+  get_param(req->query, "id", id, sizeof(id));
+  get_param(req->query, "icon", icon, sizeof(icon));
+  if(!theme_exists(id)) return respond_error(req->fd, 404, "no such theme");
+  if(!ui_icon_id(icon)) return respond_error(req->fd, 400, "not an interface icon");
+  stock_path(UI_RCO, stock, sizeof(stock));
+  if((theme_file_path(id, UI_RCO, dst, sizeof(dst)) || !fs_read_within(dst, THEMES_DIR) || rco_icon(dst, icon, &d, &n)) &&
+     rco_icon(stock, icon, &d, &n)) {
+    return respond_error(req->fd, 404, "no such icon on this firmware");
+  }
+  respond_theme_icon(req->fd, ui_icon_type(d, n), d, n);
+  free(d);
+}
+
+/* One texture is decoded at a time: a page drawing its previews asks for many at once, and four workers decoding
+   together would take most of the processor, and four times the memory, from whatever else the console is doing
+   (a game starting, the overlays coming out as the home screen exits). */
+static int
+draw_texture(const char *path, uint32_t want, uint8_t **rgba, uint32_t *w, uint32_t *h) {
+  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&lock);
+  int rc = texture_preview(path, want, rgba, w, h);
+  pthread_mutex_unlock(&lock);
+  return rc;
 }
 
 /* A picture of one of the console's own textures (texture_preview), from its own copy: the manager's previews draw
@@ -359,7 +399,7 @@ api_texture_picture(request_t *req) {
   if(!asset_path_valid(asset) || asset_kind(asset) != KIND_TEXTURE) return respond_error(req->fd, 403, "not a system texture");
   stock_path(asset, stock, sizeof(stock));
   if(int_param(req->query, "width", 0, 8192, &want, &present)) return respond_error(req->fd, 400, "width: 0 to 8192");
-  if(texture_preview(stock, (uint32_t)want, &rgba, &w, &h)) return respond_error(req->fd, 422, "this texture can't be drawn");
+  if(draw_texture(stock, (uint32_t)want, &rgba, &w, &h)) return respond_error(req->fd, 422, "this texture can't be drawn");
   send_picture(req->fd, rgba, w, h);
 }
 
@@ -378,7 +418,7 @@ api_theme_picture(request_t *req) {
     return respond_error(req->fd, 404, "no such texture in the theme");
   }
   if(int_param(req->query, "width", 0, 8192, &want, &present)) return respond_error(req->fd, 400, "width: 0 to 8192");
-  if(texture_preview(dst, (uint32_t)want, &rgba, &w, &h)) return respond_error(req->fd, 422, "this texture can't be drawn");
+  if(draw_texture(dst, (uint32_t)want, &rgba, &w, &h)) return respond_error(req->fd, 422, "this texture can't be drawn");
   send_picture(req->fd, rgba, w, h);
 }
 

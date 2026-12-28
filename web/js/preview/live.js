@@ -42,7 +42,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#bge"))
 
 function previewToolbar() {
   const opts = Object.keys(LOOK_NAMES).map(l =>
-    `<option value="${l}" ${pvState.look === l ? "selected" : ""}>${esc(LOOK_NAMES[l])}${pvLooksArt.has(l) ? " ✦" : ""}</option>`).join("");
+    `<option value="${l}" ${pvState.look === l ? "selected" : ""}>${esc(LOOK_NAMES[l])}${pvLooksArt.has(l) ? " · artwork" : ""}</option>`).join("");
   return `<div class="pv-tabs">
       <button class="btn sm chip" type="button" data-act="pv-view" data-view="home" aria-pressed="${pvState.view === "home"}">Home</button>
       <button class="btn sm chip" type="button" data-act="pv-view" data-view="cc" aria-pressed="${pvState.view === "cc"}">Control Center</button></div>
@@ -65,6 +65,7 @@ async function openPreview() {
         <button class="btn sm" data-act="pv-close">Close</button></div>
       <div class="pv-toolbar" id="pv-toolbar"></div>
       <div class="pv-stage" id="pv-stage"><div class="pv-busy">Building the preview…</div></div>
+      <p class="pv-note pv-hint" id="pv-hint" aria-live="polite"></p>
       <p class="pv-note" id="pv-note"></p>
     </div>`;
   document.body.append(ov);
@@ -77,6 +78,22 @@ const PV_NOTES = {
   home: "Your console's games and apps, in its order. Select a tile with a click or ← →; Games and Media switch rows.",
   cc: "The Control Center over the home screen, with the look's pieces, the theme's colours and font.",
 };
+/* Which Appearance theme shows the artwork the theme changes in this view, or "" when it changes none there. */
+function previewHint() {
+  const cc = pvState.view === "cc", where = "Settings > System > Appearance > Appearance and Sound";
+  const looks = AP_LOOKS.filter(l => (cc ? ["top", "bottom"] : ["homeui"]).some(w => state.files.has(apPath(l, w))));
+  if (!looks.length) return "";
+  const now = state.status && state.status.look, one = looks.length === 1 ? "it" : "one";
+  if (looks.includes(pvState.look)) {
+    return now === pvState.look ? `Your PS5 is set to ${LOOK_NAMES[now]}, which shows this artwork.`
+      : `To see this artwork on your PS5, choose ${LOOK_NAMES[pvState.look]} in ${where}.`;
+  }
+  const names = new Intl.ListFormat("en", { type: "disjunction" }).format(looks.map(l => LOOK_NAMES[l]));
+  return `This theme's ${cc ? "Control Center" : "home screen"} artwork shows only with ${names}. ` +
+    (looks.includes(now) ? `Your PS5 is set to ${LOOK_NAMES[now]}; choose ${one} above to see it here.`
+      : `Choose ${one} above to see it here, and in ${where} to see it on your PS5.`);
+}
+
 /* Draws the view the preview shows: the home screen, or the Control Center over it. */
 let pvSeq = 0;
 async function previewDraw(id) {
@@ -115,5 +132,7 @@ function previewRender(id) {
   if (bar) bar.innerHTML = previewToolbar();
   const note = $("#pv-note");
   if (note) note.textContent = PV_NOTES[pvState.view] || "";
+  const hint = $("#pv-hint");
+  if (hint) { hint.textContent = previewHint(); hint.hidden = !hint.textContent; }
   return previewDraw(id);
 }

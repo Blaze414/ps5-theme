@@ -1,9 +1,8 @@
 // PS5 Themes app - what is on the screen, and what the controller does to it.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Three pages on L1 and R1, as the console's own apps have them: Themes (pick one, Cross applies it, Triangle shows
-// it full screen on the home screen and in the Control Center, as the web manager drew it), Activity
-// (everything this app did since it opened, and what came of it) and Settings (the web manager's: notifications,
+// Two pages on L1 and R1, as the console's own apps have them: Themes (pick one, Cross applies it, Triangle shows
+// it full screen on the home screen and in the Control Center, as the web manager drew it) and Settings (the web manager's: notifications,
 // devices, storage, the plugin's log, about; and the app's own: its music). Everything shown comes from the plugin's answers (themes::Link); this
 // keeps only what is on the screen. Nothing here touches the console directly, so the PC can draw it too
 // (host/shots.cpp).
@@ -39,7 +38,7 @@ namespace screen
 
 using namespace hui;
 
-constexpr const char *kAppVersion = "1.10";
+constexpr const char *kAppVersion = "1.13";
 
 // The app's colours: the console's own (its default look), white on dark with no accent colour.
 const ui::Theme &theme();
@@ -70,7 +69,6 @@ class Screen
     enum class Tab : unsigned char
     {
         themes,
-        activity,
         settings,
     };
 
@@ -104,12 +102,10 @@ class Screen
     static void edge(ui::Feedback &feedback);
     void update_themes(const InputFrame &input, ui::Feedback &feedback);
     void update_preview(const InputFrame &input, ui::Feedback &feedback);
-    void update_activity(const InputFrame &input, ui::Feedback &feedback);
     void update_settings(const InputFrame &input, ui::Feedback &feedback);
     void press_pane_row(int tag, ui::Feedback &feedback);
     void sync_cards();
     void sync_artwork();
-    void sync_activity();
     void sync_pane();
     void say(std::string text, bool trouble);
     std::string manager_address() const;
@@ -126,12 +122,13 @@ class Screen
     // Cross starts the plugin: after it couldn't be, or to update an older one to the app's copy.
     bool offers_start() const;
     gfx::Artwork live_picture(const std::string &address) const;
+    // A Control Center icon: the theme's where it has its own and the plugin can give it (2.13), else the console's.
+    std::string cc_icon(const char *name) const;
     ui::FontRef live_font() const;
     std::uint32_t shade_texture();
     void draw_live(gfx::DrawList &list) const;
     void draw_live_home(gfx::DrawList &list, float dim, bool artwork, bool face) const;
     void draw_live_clock(gfx::DrawList &list) const;
-    void draw_activity(gfx::DrawList &list, ui::Canvas &canvas) const;
     void draw_settings(gfx::DrawList &list, ui::Canvas &canvas) const;
     void draw_facts(gfx::DrawList &list, float x, float y, float width,
                     const std::vector<std::array<std::string, 3>> &rows) const;
@@ -140,7 +137,6 @@ class Screen
     // width.
     float draw_button(gfx::DrawList &list, ui::Button button, float x, float cy, float size) const;
     float button_width(ui::Button button, float size) const;
-    std::string ago(std::int64_t at_ms) const;
 
     const ui::Fonts &fonts_;
     themes::Link &link_;
@@ -181,10 +177,6 @@ class Screen
     std::uint32_t live_font_texture_ = 0;
     std::uint32_t shade_texture_ = 0;             // the home screen's shade on the left, made once
 
-    // Activity: newest first.
-    ui::ListView activity_;
-    const void *activity_seen_ = nullptr;
-    std::size_t activity_count_ = 0;
 
     // Settings: the sections on the left, the chosen one's rows on the right.
     ui::ListView sections_;
@@ -196,6 +188,7 @@ class Screen
     int armed_ = 0; // the row waiting for its second press (forget, remove, open to everyone)
     float armed_left_ = 0.0f;
 
+    std::string failure_; // the last thing that failed, shown on Themes until dismissed
     std::string notice_;
     bool notice_trouble_ = false;
     float notice_left_ = 0.0f;
@@ -204,7 +197,7 @@ class Screen
     bool told_update_ = false;       // said once a newer version was found
 
     // The console's own button pictures, by ui::Button: cross, circle, triangle, l1, r1.
-    static constexpr int kIcons = 5;
+    static constexpr int kIcons = 6;
 };
 
 } // namespace screen

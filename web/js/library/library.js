@@ -30,7 +30,6 @@ function renderLibrary() {
     const meta = [];
     if (t.fw === "any") meta.push("Any firmware");
     if (t.files) meta.push(plural(t.files, "file"));
-    else if (!t.music) meta.push("Empty");
     if (t.music) meta.push(`music ${fmtTime(t.music)}`);
     if (t.unsaved) meta.push("unsaved changes");
     const blocked = applyBlocked(t), has = !!(t.files || t.music);
@@ -42,10 +41,10 @@ function renderLibrary() {
         <div class="title"><span class="name">${esc(t.name)}</span>
           ${busy ? `<span class="tag">Applying…</span>` : on ? `<span class="tag on">Applied</span>` : t.compatible ? "" : `<span class="tag warn">Other firmware</span>`}</div>
         <div class="meta">${esc(meta.join(" · "))}</div>
-        ${blocked && !on ? `<div class="why">${esc(blocked)}</div>` : ""}
+        ${blocked && !on && has ? `<div class="why">${esc(blocked)}</div>` : ""}
         <div class="actions">
-          <button class="btn primary sm" data-act="apply" data-id="${esc(t.id)}" ${blocked ? `disabled title="${esc(blocked)}"` : ""}>${applyLabel(t, on)}</button>
-          <a class="btn sm" href="#/edit/${encodeURIComponent(t.id)}">Edit</a>
+          ${has ? `<button class="btn primary sm" data-act="apply" data-id="${esc(t.id)}" ${blocked ? `disabled title="${esc(blocked)}"` : ""}>${applyLabel(t, on)}</button>` : ""}
+          <a class="btn${has ? "" : " primary"} sm" href="#/edit/${encodeURIComponent(t.id)}">Edit</a>
         </div>
         <div class="actions secondary">
           <button class="btn ghost sm" data-act="duplicate" data-id="${esc(t.id)}">Duplicate</button>

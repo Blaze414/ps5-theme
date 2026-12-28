@@ -3,11 +3,12 @@
 #   crash: plain build with a debug crash route, for the crash-handler test
 
 .DEFAULT_GOAL := all
+.DELETE_ON_ERROR:
 
 # The plugin's sources and page, as the PS5 build has them (sources.mk), on Linux's platform layer.
 include sources.mk
 SRCS := $(CORE_SRCS) tests/host/platform_linux.c
-# update.c embeds the stop tool built here, as the PS5 build embeds its own.
+# installed.c embeds the stop tool built here, as the PS5 build embeds its own.
 STOP := build-host/ps5-theme-stop
 # Mbed TLS (sources.mk), built once without sanitizers: its own code isn't what the rig tests.
 MBEDTLS_LIB  := build-host/libmbedtls.a
@@ -33,15 +34,18 @@ build-host/ps5-theme-asan: $(DEPS)
 	mkdir -p build-host
 	$(CC) $(CFLAGS) $(CFLAGS_EMBED) -fsanitize=address,undefined -fno-sanitize-recover=all \
 	      -o $@ $(SRCS) $(LIBS)
+	python3 tools/seal.py $@
 
 # ThreadSanitizer, for tests/host/run.sh tsan: the same suite, stopping at the first data race between threads.
 build-host/ps5-theme-tsan: $(DEPS)
 	mkdir -p build-host
 	$(CC) $(CFLAGS) $(CFLAGS_EMBED) -fsanitize=thread -o $@ $(SRCS) $(LIBS)
+	python3 tools/seal.py $@
 
 build-host/ps5-theme-crash: $(DEPS)
 	mkdir -p build-host
 	$(CC) $(CFLAGS) $(CFLAGS_EMBED) -DHOST_TEST -o $@ $(SRCS) $(LIBS)
+	python3 tools/seal.py $@
 
 build-host/ps5-theme-stop: tools/stop/stop.c src/running.c tests/host/platform_linux.c $(CORE_HDRS)
 	mkdir -p build-host

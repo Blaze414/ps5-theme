@@ -30,6 +30,9 @@ const ASPECTS = [
   { id: "tiles", title: "Home screen tiles", mode: "systiles",
     sub: "The console's own tiles, such as PlayStation Store: their icons, and the background while one is selected.",
     filter: a => a.kind === "image" && !!tileTitle(a.path), accept: "image/*" },
+  /* a view onto the interface file (no filter: its Reset is per icon, never the whole file) */
+  { id: "control-center", title: "Control Center", mode: "cc",
+    sub: "The icons along the bottom of the Control Center. Pick one to use your own picture." },
   { id: "titles", title: "Games and apps", mode: "titles",
     sub: "Installed games and apps, homebrew too: their icons and other pictures on the home screen.",
     filter: a => titlesOf(a.path).length > 0 && (a.kind === "image" || a.kind === "texture"), accept: "image/*" },

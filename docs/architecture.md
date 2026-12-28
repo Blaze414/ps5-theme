@@ -48,6 +48,9 @@ keeps on the console, and what happens when something fails. For contributors; t
     is doing for the page; `theme.c` says what a theme is and which system folders it may change; `shellui.c`
     follows the home screen's lifecycle (its process, its sandbox); `mounts.c` keeps the record of the overlays;
     `diag.c` writes down what the plugin found, for finding out why.
+  - Updating, on the main thread: `build.c` says what a file of ps5-theme is and whether every byte is right;
+    `handover.c` keeps one copy running and passes on to the next; `installed.c` looks after the files the console
+    starts it from; `update.c` decides, from finding a newer version to trusting it.
   - The manager's side: `http.c` is the web server; `routes.c` lists every route and who may ask for it;
     `access.c` decides who may ask anything; `api_*.c` answer, one file per area; `store.c` keeps themes' folders
     and the copy Discard puts back; `upload.c` receives files.
@@ -69,7 +72,7 @@ Which file does what is in [Building](building.md#project-layout).
 | web workers (4) | `start_workers` | read a request, route it, answer; uploads, settings, Save/Discard, the status |
 | ShellUI guard | `shellui_guard` (`shellui.c`) | finds the home screen's process, watches it exit, takes the theme's overlays out of its sandbox at once |
 | icon styler | `autostyle_thread` | notices games installed later, styles their icons once the install settles, asks for a quiet re-apply |
-| tile installer | `tile_thread` | registers the Themes tile once, then ends |
+| tile installer | `tile_thread` | looks for ShadowMountPlus (waits up to 3 minutes when it is installed but not running); with it, installs the Themes App once (tries again every 30 minutes, offline); without it, or while the app isn't there, registers the Themes tile; then ends |
 
 The crash handler (`src/crash.c`) runs on whichever thread faults, on its own stack, using only system calls and
 static memory.
@@ -77,21 +80,23 @@ static memory.
 ## What it keeps on the console
 
 Everything under `/data/ps5-theme/` (`BASE_DIR`), the only place the write guard (`src/fsguard.c`) allows writes,
-apart from the tile's folder and the plugin's own copies in etaHEN's and Payload Manager's folders when it updates
-them.
+apart from the tile's folder, the plugin's own copies in etaHEN's and Payload Manager's folders when it updates
+them, and the Themes App's folder in `/data/homebrew`, for its first install and its updates.
 
 | Path | What | Written by |
 |---|---|---|
 | `themes/<id>/` | a theme: `theme.ini`, `files/<system path>`, music, `choices.json`, `icon-style/`, kept originals | web workers, styler (under the themes lock) |
 | `snapshots/<id>/` | the theme as it was at its last save, for Discard | web workers |
 | `incoming/` | uploads being received; emptied at each start | web workers, styler |
-| `stock/<firmware>/<path>` | a verified copy of each system folder a theme touches, once per firmware; `.complete/<path>.ok` marks a whole one, `.ok.fp` holds a game folder's fingerprint | main |
+| `stock/<firmware>/<path>` | a verified copy of each system folder a theme touches, per firmware; `.complete/<path>.ok` marks a whole one, `.ok.fp` holds a game folder's fingerprint | main |
 | `stage/g<generation>-<n>/` | the folders actually mounted: the stock copy plus the theme's files | main |
 | `mounts` | one line per overlay mounted: mount point, source, system folder; appended as each goes on | main |
 | `live`, `spare` | the applied theme's stage folders and their fingerprints; the previous theme's, kept to switch back | main |
 | `active` | the theme chosen ("none" for the console's own look) | web workers |
 | `checked` | remembered results of the file checks, by each file's identity | any thread (its own lock) |
 | `update/` | a newer `ps5-theme.elf` or `.plugin` to take over | you |
+| `versions/<seal>.elf` | the build being updated to, or running, as it was checked | main |
+| `update-trial` | the update that hasn't proved itself yet: its seal, and `sent` or `started` | main |
 | `logs/` | `log.txt` (rotated at 512 KB), crash reports | any thread (its own lock) |
 | `dump/` | the mount table and asset listings, for diagnosing | main, web workers |
 | `instance.lock`, `pid` | one running copy at a time, and how another program finds it | main |
@@ -99,6 +104,7 @@ them.
 | `devices` | the devices allowed: each key's SHA-256, when it was allowed and last used, its address, its kind | web workers (the access lock) |
 | `settings` | which notifications the console shows (`starts`, `tips`, `progress`) | web workers (its own lock) |
 | `icon.png` | the plugin's logo, beside its notifications | main, at start |
+| `app-new/`, `app-installed` | the Themes App's first install, written before it is moved to `/data/homebrew`; the note that it was done (or found there), so it is never done again | tile installer |
 
 Files are written whole: a temporary name of its own, synced, renamed over the old one (`fs_write_file`), both in the
 folder the guard opened and checked, so nothing renamed or linked meanwhile can send the write elsewhere. Theme,
@@ -113,7 +119,7 @@ ShellUI guard and let it look once; start the web server, the styler and the til
 puts the chosen theme back, carrying on with a previous copy's overlays when they are all there and the same.
 
 **The main loop**, once a second or when the mount table changes: hand over if a newer copy asked; stop if asked; look
-in the update folders (every few seconds); apply if the chosen theme changed or a re-apply was asked for; tidy the
+in the update folders (once, at start); apply if the chosen theme changed or a re-apply was asked for; tidy the
 overlay list after the guard took some out; cover new sandbox views; wait.
 
 **Hand-over:** a newer copy asks over `/api/handoff` (from the console only), with its pid. The running copy finishes
@@ -133,8 +139,9 @@ kernel releases what they point at as a process exits (see
 1. **Targets:** every folder the theme changes files in (`collect_targets`), at most 256.
 2. **Jobs:** each target, and every view of it the system has made, as a mount point (`plan_jobs`). A game's folder is
    only ever overlaid in the home screen's own view.
-3. **Stock copies:** made once per firmware; a game's is checked against its folder each time, by fingerprint first,
-   by content only when that changed.
+3. **Stock copies:** made once per firmware, then checked against the folder at each apply that finds it uncovered: a
+   game's by fingerprint first, by content only when that changed; a system folder's by size and date, and only the
+   files that changed are copied again.
 4. **Stage folders,** while the previous theme still shows: the stock copy plus the theme's files, each checked. One
    built from the very same files as before is reused as it is.
 5. **Swap:** the previous overlays come down (newest first; one still in use stays and the new one goes on top) and
@@ -212,7 +219,7 @@ homebrew by [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus), which
 is built this way is in [Design decisions](decisions.md#a-native-app-and-only-a-remote-control).
 
 - **Its parts** (`app/src/`): `main.cpp` runs the app (pages, controller, interface sounds, music, its one setting);
-  `screen/` draws the three pages and the full-screen preview (`live.cpp` reads what the preview needs,
+  `screen/` draws the two pages and the full-screen preview (`live.cpp` reads what the preview needs,
   `live_draw.cpp` draws it, `font_bake.cpp` makes a theme's font drawable); `themes/` talks to the plugin and reads
   what it sends: `link.cpp` (the connection, applying, starting the plugin), `plugin.cpp` (one HTTP exchange),
   `json.cpp`, `picture.cpp` (pictures and the console's Settings background), `svg.cpp` (the console's icons),
@@ -227,7 +234,7 @@ is built this way is in [Design decisions](decisions.md#a-native-app-and-only-a-
   [Challenges](challenges.md#an-app-that-ran-out-of-memory)).
 - **What it calls.** `GET /api/status`, `/api/theme/preview`, `/api/theme/files`, `/api/theme/file`,
   `/api/theme/picture`, `/api/assets`, `/api/asset`, `/api/asset/picture`, `/api/app-db`, `/api/avatar`,
-  `/api/ui-icon`, `/api/settings`, `/api/access`, `/api/storage`, `/api/log`, `/api/software`; and to change
+  `/api/ui-icon`, `/api/theme/ui-icon`, `/api/settings`, `/api/access`, `/api/storage`, `/api/log`, `/api/software`; and to change
   something, `POST /api/apply`, `/api/settings`, `/api/access`, `/api/storage/clean`, `/api/software/check` and
   `/api/software/install`, and `DELETE /api/access/devices` (a device no longer allowed). Requests from the console itself are always allowed (see
   [Who can reach the plugin](security.md#who-can-reach-the-plugin)).
@@ -247,7 +254,8 @@ is built this way is in [Design decisions](decisions.md#a-native-app-and-only-a-
 | The home screen keeps crashing | 3 restarts in 60 s, or 5 in 10 minutes: the theme is taken down and not put back at the next start |
 | An overlay is in use | never forced; the next one goes on top; it comes off once free |
 | Storage nearly full | 1 GB is always left for the console; uploads, copies and stage folders that would eat into it are refused |
-| An update copied in half | not started until whole and unchanged at two looks |
+| An update copied in half, or damaged | not started until whole, matching its own SHA-256 and unchanged at two looks |
+| An update that crashes, or takes the console down | the installed copies stay the older version until it has run for 2 minutes; it isn't started again until its file is put there anew |
 | A request that never finishes | cut off after 10 s (headers) or a read that waits 5 s |
 | The console's clock jumps | waits use a clock that only goes forward |
 | A theme folder too deep to walk | never walked; not deleted in part |

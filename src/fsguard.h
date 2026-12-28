@@ -53,6 +53,9 @@ int  fs_replace_payload(const char *path, const void *data, size_t len, int (*ch
 int  fs_app_stage(const char *rel, const void *data, size_t len);
 int  fs_app_commit(const char *rel);
 int  fs_app_discard(const char *rel);
+/* The app's first install: APP_NEW_DIR, written as the plugin's own files are, moved whole to APP_FOLDER by one
+   rename, only while nothing is there (APP_HOME made when missing). 0, or -1 with errno. */
+int  fs_app_install(void);
 
 uint32_t crc32_update(uint32_t crc, const void *buf, size_t len);
 int  fs_crc32_file(const char *path, uint32_t *crc, uint64_t *size);

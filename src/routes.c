@@ -118,6 +118,7 @@ static const route_t routes[] = {
   { "GET",    "/api/asset/texture",     api_texture,         ACCESS_OPEN_NOT, 0 },
   { "GET",    "/api/asset/audio",       api_audio,           ACCESS_OPEN_NOT, 0 },
   { "GET",    "/api/ui-icon",           api_ui_icon,         ACCESS_OPEN_NOT, 0 },
+  { "GET",    "/api/theme/ui-icon",     api_theme_ui_icon,   ACCESS_OPEN_NOT, THEME_READ },
 
   /* Finding out why. */
   { "GET",    "/api/log",               api_log,             ACCESS_OPEN_NOT, 0 },

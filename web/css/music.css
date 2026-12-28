@@ -33,7 +33,7 @@
 .legend .key.loop { background: var(--blue); }
 .legend .key.start { background: var(--ok); width: 4px; height: 14px; margin-right: -4px; }
 
-.trim-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.trim-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.375rem), 1fr)); }
 /* Home music playlist: the songs in order, and how much of the console's length they use. */
 .pl-songs .row-item .file { white-space: normal; }
 .pl-songs .row-item .acts .btn.ghost { min-width: 36px; }

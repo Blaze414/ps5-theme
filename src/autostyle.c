@@ -546,12 +546,12 @@ autostyle_note(char *out, size_t size, const char (*styled)[16], int nstyled, co
   names_of(back, nback, b, sizeof(b));
   int many = nstyled + nback > 1 || nback;
   if(nstyled && nback) {
-    snprintf(out, size, "ps5-theme: icon%s styled for %s; the theme's pictures are back for %s. Rest mode shows them on the home row.",
+    snprintf(out, size, "ps5-theme: icon%s styled for %s; the theme's pictures are back for %s. Rest mode shows them.",
              nstyled > 1 ? "s" : "", a, b);
   } else if(nstyled) {
-    snprintf(out, size, "ps5-theme: icon%s styled for %s. Rest mode shows %s on the home row.", nstyled > 1 ? "s" : "", a, many ? "them" : "it");
+    snprintf(out, size, "ps5-theme: icon%s styled for %s. Rest mode shows %s.", nstyled > 1 ? "s" : "", a, many ? "them" : "it");
   } else {
-    snprintf(out, size, "ps5-theme: the theme's pictures are back for %s. Rest mode shows them on the home row.", b);
+    snprintf(out, size, "ps5-theme: the theme's pictures are back for %s. Rest mode shows them.", b);
   }
 }
 

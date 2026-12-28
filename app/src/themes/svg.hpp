@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -21,6 +22,10 @@ struct Image
     int width = 0, height = 0;
     std::vector<std::uint8_t> rgba; // straight alpha, row by row from the top
 };
+
+// The PNG inside a theme's own icon (the web manager puts the chosen picture into the console's SVG); empty when the
+// SVG holds none, or not a whole base64 one.
+std::optional<std::string> embedded_png(std::string_view text);
 
 // The picture at size x size pixels, its view box fitted and centred. Empty when it uses more than the above.
 std::optional<Image> rasterize(std::string_view text, int size);

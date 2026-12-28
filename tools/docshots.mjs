@@ -105,7 +105,12 @@ ws.onmessage = async e => {
       refused.push(`${request.method} ${path}`);
       return await send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
     }
-    if (path === "/api/ui-icon") return await reply(requestId, 404, '{"error":"left out of the docs"}', "application/json");
+    if (path === "/api/theme/ui-icon") {   /* the theme's own icon is shown; one the same as the console's is left out */
+      const get = async u => { const r = await fetch(u); return r.ok ? r.text() : ""; };
+      const [mine, stock] = await Promise.all([get(request.url), get(`${CONSOLE}/api/ui-icon?id=${encodeURIComponent(url.searchParams.get("icon") || "")}`)]);
+      if (mine && stock && mine !== stock) return await send("Fetch.continueRequest", { requestId });
+    }
+    if (path === "/api/ui-icon" || path === "/api/theme/ui-icon") return await reply(requestId, 404, '{"error":"left out of the docs"}', "application/json");
     if (path === "/api/asset/picture") return await reply(requestId, 200, PICTURE, "application/octet-stream");
     if (path === "/api/asset" && /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(asset)) return await reply(requestId, 200, /bg|background|wallpaper|4k|hub/i.test(asset) ? STAND_IN_WIDE : STAND_IN, "image/png");
     if (path === "/api/asset" && /\.dds$/i.test(asset)) return await reply(requestId, 404, '{"error":"left out of the docs"}', "application/json");
@@ -247,10 +252,11 @@ try {
     }
     for (const [file, theme, part, maxH] of [["background.png", "yakuza-0", "background", 1250], ["manager-fonts.png", "yakuza-0", "fonts", 1300],
                                              ["manager-appearance.png", "yakuza-0", "appearance", 1450], ["manager-interface.png", "yakuza-0", "interface", 1150],
-                                             ["manager-tiles.png", "yakuza-0", "tiles", 1100], ["icons.png", "snoopy", "icons", 1000]]) {
+                                             ["manager-tiles.png", "yakuza-0", "tiles", 1100], ["manager-control-center.png", "yakuza-0", "control-center", 1300], ["icons.png", "snoopy", "icons", 1000]]) {
       if (!want(file)) continue;
       await go(`#/edit/${theme}/${part}`, partReady(part), `${theme} ${part}`);
       if (part === "tiles") await waitFor(`!document.querySelector("#pane").textContent.includes("Reading…")`, "the tiles' names", 180000).catch(() => console.log("tile names still loading"));
+      if (part === "control-center") await waitFor(`!!document.querySelector("#cc-stage canvas") && !!ccPart.changed`, "the Control Center's drawing");
       await tidy(".savebar{display:none !important} header{position:static !important}");
       await shoot(file, await boxOf("#pane", 0, maxH));
     }
@@ -313,7 +319,7 @@ try {
       await shoot("preview.png", await boxOf("#pv-overlay .pv-dialog", 16));
       await run(`(() => { previewClose(); return 1; })()`);
     }
-    if (want("preview-control-center.png")) {   /* the console's icons are left out (ui-icon refused): the row draws without them */
+    if (want("preview-control-center.png")) {   /* the console's icons are left out: the row draws with the theme's own */
       await go("#/edit/yakuza-0/theme", partReady("theme"), "Name and picture");
       await run(`(async () => { await openPreview(); pvState.view = "cc"; await previewRender(state.editId); return 1; })()`);
       await waitFor(`!!document.querySelector("#pv-stage canvas.cc")`, "the Control Center preview", 300000);
@@ -350,7 +356,7 @@ try {
         await go("#/edit/yakuza-0", `typeof state !== "undefined" && state.route === "edit" && !!document.querySelector("#secnav")`, "the parts list on a phone");
         await tidy(".savebar{display:none !important}");
         await run("scrollTo(0, 0); 1");
-        await shoot("phone-edit.png", { x: 0, y: 0, w: 390, h: 1250 }, 2);
+        await shoot("phone-edit.png", { x: 0, y: 0, w: 390, h: 844 }, 2);   /* the screen's height: the bar stays at its bottom */
       }
     }
   }

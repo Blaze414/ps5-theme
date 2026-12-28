@@ -21,10 +21,13 @@
 #include "running.h"
 #include "config.h"
 #include "log.h"
+#include "mounts.h"
 #include "platform.h"
 #include "shellui.h"
 
-#define RELEASE_MAX 1024
+/* As many as can be recorded: the list is cut before it is narrowed to what a release takes out, so a smaller
+   one left overlays in a closing home screen's sandbox once there were more than it held. */
+#define RELEASE_MAX MAX_RECORDS
 
 
 /* The process recorded in PID_FILE when it took the instance lock, if it is
@@ -128,6 +131,14 @@ title_mount_point(const char *on) {
   size_t n = strlen(on);
   if(in_sandbox && n >= sizeof(fonts) - 1 && !strcmp(on + n - (sizeof(fonts) - 1), fonts)) return 1;
   return !strncmp(on, "/user/", 6) || !strncmp(on, "/original_user/", 15);
+}
+
+/* A sandbox's view of the fonts folder: never put in live, from the app or not. */
+int
+font_mount_point(const char *on) {
+  static const char fonts[] = "/common/font";
+  size_t n = strlen(on);
+  return !strncmp(on, "/mnt/sandbox/", 13) && n >= sizeof(fonts) - 1 && !strcmp(on + n - (sizeof(fonts) - 1), fonts);
 }
 
 /* A home screen sandbox's view of the fonts folder: "<SHELLUI_SANDBOX><n>/.../common/font". */

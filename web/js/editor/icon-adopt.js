@@ -175,12 +175,13 @@ function rcoBody(asp) {
       <div class="info"><div class="file">${esc(baseName(a.path))}${rep ? ` <span class="tag on">Changed</span>` : ""}</div>
         <div class="dir">${what} · ${fmtSize(a.size)}</div></div>
       <div class="acts">${failed ? `<button class="btn sm" data-act="rco-retry">Try again</button>` : ""}${pics && pics.length ? `
-        ${svgs ? `<button class="btn sm" data-act="rco-number" data-path="${esc(a.path)}" data-vector="1">Number vector icons</button>` : ""}
+        ${svgs ? `<button class="btn sm" data-act="rco-number" data-path="${esc(a.path)}" data-vector="1">Number icons</button>` : ""}
         <button class="btn sm" data-act="rco-number" data-path="${esc(a.path)}">Number all</button>` : ""}
         ${rep ? `<button class="btn sm ghost danger" data-act="rco-reset" data-path="${esc(a.path)}">Remove</button>` : ""}
       </div></div>`;
   }).join("");
-  return `<p class="note">To find a picture, number a file's pictures, apply, use rest mode, then look up the number you see.${help("Each picture becomes a number on a pink square. Start with Sce.PlayStation.PUI_UI3.rco and its vector icons. The interface reads these files when it starts, so apply the theme, then put the console in rest mode and wake it. If it keeps restarting, the plugin takes the theme down by itself. Only pictures, sounds (under Sounds), colours and corner shapes change in these files; everything else stays the console's own.")}</p>
+  return `<p class="note">The icons of the Control Center are in <a href="${sectionHref("control-center")}">Control Center</a>.</p>
+    <p class="note">To find a picture, number a file's pictures, apply, use rest mode, then look up the number you see.${help("Each picture becomes a number on a pink square. Start with Sce.PlayStation.PUI_UI3.rco and its vector icons. The interface reads these files when it starts, so apply the theme, then put the console in rest mode and wake it. If it keeps restarting, the plugin takes the theme down by itself. Only pictures, sounds (under Sounds), colours and corner shapes change in these files; everything else stays the console's own.")}</p>
     <div class="rows">${rows}</div>
     <p class="note">Look up a picture by its number or its name (search, settings, home, power…), then choose an image.${help("Your image is written in exactly the format of the console's picture; for a vector icon it is drawn inside the console's own SVG. Numbering a file again replaces your pictures in it.")}</p>
     <div class="toolbar"><input type="search" id="rco-lookup" placeholder="A number from the screen, or a name" aria-label="Look up a picture"
