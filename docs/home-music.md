@@ -46,7 +46,7 @@ music) are under **Sounds** in the same editor.
      and in, or a straight cut.
    - **The summary line** says what will play, for example "Plays 0:30.0 to
      1:20.0 once, then repeats 0:05.0 to 1:20.0".
-   - **Play** plays it as the console will loop it; **Hear where it loops**
+   - **Play** plays it as the console will loop it; **Hear where it repeats**
      and **Hear the change of part** play the seconds around each joint.
 4. **Press Use this.** The manager converts the music and checks the result,
    showing its progress, and then says "Home music set and verified" with its

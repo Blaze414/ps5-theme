@@ -140,7 +140,7 @@ function trimBody() {
       ${tr ? "" : `<p class="note">${esc(MUSIC_PLACE_NOTE)}</p>`}
       <div class="trim-actions">
         <button class="btn sm" data-act="trim-play" id="trim-play">Play</button>
-        ${!tr || tr.loopLast ? `<button class="btn sm" data-act="trim-seam">Hear where it loops</button>` : ""}
+        ${!tr || tr.loopLast ? `<button class="btn sm" data-act="trim-seam">Hear where it repeats</button>` : ""}
         <button class="btn sm" data-act="trim-joint" id="trim-joint" ${playPlan(trimPart(t)).segs.length > 1 ? "" : "hidden"}>Hear the change of part</button>
         <span class="spacer"></span>
         <button class="btn sm ghost" data-act="trim-cancel">Cancel</button>
