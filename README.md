@@ -20,7 +20,7 @@ the plugin stops, and the plugin puts your theme back each time etaHEN starts.
 
 ![The theme library](docs/screenshots/library.png)
 
-Version 2.17. Themes App 1.13. Developed and tested on a PS5 with firmware
+Version 2.24. Themes App 1.14. Developed and tested on a PS5 with firmware
 13.42, both with etaHEN 2.5B (unified build) and on its own from PS5 Payload
 Manager.
 
@@ -79,6 +79,9 @@ Manager.
   by the plugin itself once their install is over, and a game installed again
   gets the theme's pictures back by itself (see
   [Games and apps](docs/manager.md#games-and-apps)).
+- **One background for every game.** Show the theme's background, or a picture of
+  yours, behind every game and app on the home screen, games installed later
+  included (see [One background for every game](docs/games-and-apps.md#one-background-for-every-game)).
 - **Game and app icons.** Change the icon, background and logo of any
   installed game or app, homebrew and PlayStation Network artwork included.
   The Game Library shows them at once, and the home screen after rest mode;

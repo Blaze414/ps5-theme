@@ -3,8 +3,10 @@
 /* ================================================================ change check for exported themes
    An export carries checksums.json: the SHA-256 of every other file in it. Import checks each file against it
    and refuses the whole theme if any was changed, removed or added. This catches damage and edits; someone who
-   also rewrites checksums.json is not caught (nothing in an open format can be). The page runs over plain HTTP
-   from the console, where browsers turn crypto.subtle off, hence SHA-256 in JavaScript. */
+   also rewrites checksums.json is caught only if the theme was signed: the author's signature over the list is kept
+   in checksums.json itself, where managers before 2.18 pass over it (they would refuse a file of its own). The
+   plugin signs and checks it (src/signing.c). The page runs over plain HTTP from the console, where browsers turn
+   crypto.subtle off, hence SHA-256 in JavaScript. */
 
 const CHECKSUMS = "checksums.json";
 
@@ -49,11 +51,25 @@ function sha256Hex(bytes) {
   return Array.from(h, x => x.toString(16).padStart(8, "0")).join("");
 }
 
-/* checksums.json's bytes for `files` ([{path, data}]). */
-function exportChecksums(files) {
+/* The SHA-256 of each of `files` ([{path, data}]), as checksums.json lists them. */
+function checksumList(files) {
   const list = {};
   for (const f of files) list[f.path] = { size: f.data.length, sha256: sha256Hex(f.data) };
-  return new TextEncoder().encode(JSON.stringify({ format: "ps5-theme-export", v: 1, files: list }, null, 1));
+  return list;
+}
+/* What a signature is over: the whole list, in one order however it was written. */
+const listDigest = list => sha256Hex(new TextEncoder().encode(
+  JSON.stringify(Object.keys(list).sort().map(p => [p, list[p].size, list[p].sha256]))));
+/* checksums.json's bytes, with the author's signature ({name, key, sig}) if there is one. */
+const exportChecksums = (list, signature = null) => new TextEncoder().encode(JSON.stringify(
+  { format: "ps5-theme-export", v: 1, ...(signature ? { signature } : {}), files: list }, null, 1));
+/* The signature in checksums.json with what it is over, for the plugin to check; null when unsigned. Only after
+   checkExport: it doesn't look at the files. */
+async function exportSignature(entries, prefix = "") {
+  const m = JSON.parse(new TextDecoder().decode(await entries.find(e => e.path === prefix + CHECKSUMS).bytes()));
+  if (m.signature === undefined) return null;
+  const { name, key, sig } = m.signature || {};
+  return { digest: listDigest(m.files), name: String(name), key: String(key), sig: String(sig) };
 }
 
 /* Checks `entries` ([{path, bytes()}], as readZip gives them) against their checksums.json, under `prefix` (where

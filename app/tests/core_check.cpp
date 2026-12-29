@@ -732,7 +732,7 @@ static void action_checks()
     bool tips = true;
     std::string mode = "paired", result = "Night applied: 3 files checked on the console. Rest mode shows the icons.";
     std::string applied = "night", running;
-    int log_reads = 0, applying_polls = 0;
+    int log_reads = 0, applying_polls = 0, removing = 0;
     Server srv([&](const std::string &r) {
         std::lock_guard g(m);
         if (r.rfind("POST /api/settings?name=tips&on=0 ", 0) == 0)
@@ -780,6 +780,18 @@ static void action_checks()
         {
             applying_polls = 0; // (the last run's progress is over)
             return http(200, "{\"ok\":true}");
+        }
+        if (r.rfind("POST /api/apply?id=none ", 0) == 0) // taken off: longer than the app waits for an answer
+        {
+            removing = 15;
+            return http(200, "{\"ok\":true}");
+        }
+        if (removing > 0)
+        {
+            if (--removing > 0)
+                return http(200, status_json("2.01", applied, "", 0, result));
+            applied.clear();
+            result = "No theme: the console's own look.";
         }
         // the theme that is on already, applied again: the plugin runs for three polls, then says the same thing
         const bool under_way = applying_polls > 0 && applying_polls-- < 3;
@@ -871,6 +883,11 @@ static void action_checks()
     CHECK(link.apply("gone", "Gone"));
     CHECK(eventually([&] { return !link.view().applying && !link.view().activity->back().pending; }, 8000));
     CHECK(link.view().notice == "Gone: PS5 Themes didn't report on it. Settings, Log says what it did.");
+
+    // taking the theme off for longer than that: waited for, and said to have worked
+    CHECK(link.apply("none", "No theme"));
+    CHECK(eventually([&] { return !link.view().applying && !link.view().activity->back().pending; }, 12000));
+    CHECK(!link.view().activity->back().failed && link.view().activity->back().title == "No theme: the console's own look");
 
     link.note("Not applied: Old is for firmware 13.40", "This console runs 13.42.", true);
     CHECK(link.view().activity->back().failed && link.view().activity->back().detail == "This console runs 13.42.");

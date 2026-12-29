@@ -8,7 +8,7 @@
 
 #include "fsguard.h"
 
-enum { KIND_BLOCKED = 0, KIND_IMAGE, KIND_SVG, KIND_AUDIO, KIND_FONT, KIND_JSON, KIND_VIDEO, KIND_TEXTURE, KIND_RCO };
+enum { KIND_BLOCKED = 0, KIND_IMAGE, KIND_SVG, KIND_AUDIO, KIND_FONT, KIND_VIDEO, KIND_TEXTURE, KIND_RCO };
 
 int         asset_kind(const char *path);
 const char *asset_kind_name(int kind);

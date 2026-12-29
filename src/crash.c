@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +28,6 @@
 
 #define ALTSTACK_SIZE (64 * 1024)
 #define CRUMB_SIZE    256
-#define LAST_CRASH    LOG_DIR "/last-crash"
 
 /* LOG_DIR, opened through the write guard once it exists (crash_ready): the handler can only open files in it
    (openat), and so never writes anywhere a link or a swapped folder would send it. */
@@ -36,7 +36,7 @@ static int crash_dir = -1;
 static char crumbs[CRUMB_COUNT][CRUMB_SIZE];
 static pthread_t threads[CRUMB_COUNT];
 static int thread_known[CRUMB_COUNT];
-static volatile sig_atomic_t in_crash;
+static _Atomic(pthread_t) crashing;   /* the thread whose crash is being dealt with, 0 while none is */
 static void (*volatile on_fatal)(void);   /* see crash_on_fatal */
 
 void
@@ -63,6 +63,8 @@ slot_name(int slot) {
     [CRUMB_MAIN] = "main (theme engine)", [CRUMB_LISTEN] = "web listener", [CRUMB_TILE] = "tile installer",
     [CRUMB_WEB] = "web worker 1", [CRUMB_WEB + 1] = "web worker 2",
     [CRUMB_WEB + 2] = "web worker 3", [CRUMB_WEB + 3] = "web worker 4",
+    [CRUMB_WEB + 4] = "web worker 5", [CRUMB_WEB + 5] = "web worker 6",
+    [CRUMB_WEB + 6] = "web worker 7", [CRUMB_WEB + 7] = "web worker 8",
   };
   return slot >= 0 && slot < CRUMB_COUNT && names[slot] ? names[slot] : "other";
 }
@@ -128,8 +130,13 @@ signal_name(int sig) {
 
 static void
 fatal_handler(int sig, siginfo_t *info, void *ucontext) {
-  if(in_crash) plat_exit(71);
-  in_crash = 1;
+  pthread_t first = 0;
+  if(!atomic_compare_exchange_strong(&crashing, &first, pthread_self())) {
+    /* Another thread crashed as well: the first one ends the program once it has cleaned up. The same one: the report
+       itself crashed. */
+    if(!pthread_equal(pthread_self(), first)) sleep(10);
+    plat_exit(71);
+  }
 
   /* First, before the report (whose stack walk may fault again): what must not be left behind with no copy
      running, the overlays in the home screen's sandbox (crash_release). */
@@ -181,7 +188,7 @@ fatal_handler(int sig, siginfo_t *info, void *ucontext) {
   put(&o, "  #0  "); put_addr(&o, rip);
 
   /* Frame-pointer walk (built with -fno-omit-frame-pointer). Stops on anything
-     implausible; a bad pointer here re-faults into the in_crash exit. */
+     implausible; a bad pointer here re-faults into the exit above. */
   uint64_t fp = rbp;
   for(int depth = 1; depth < 32; depth++) {
     if(!fp || (fp & 7) || fp < rsp || fp - rsp > (8u << 20)) break;

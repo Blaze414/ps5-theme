@@ -105,6 +105,7 @@ WRAPPER int ps5_statfs(const char *path, struct statfs *sf) { return (int)said(p
 WRAPPER int ps5_getfsstat(struct statfs *buf, long size, int mode) { return (int)said(ps5_syscall(SYS_getfsstat, (long)buf, size, mode, 0, 0, 0)); }
 WRAPPER int ps5_nmount(struct iovec *iov, unsigned int n, int flags) { return (int)said(ps5_syscall(SYS_nmount, (long)iov, n, flags, 0, 0, 0)); }
 WRAPPER int ps5_unmount(const char *dir, int flags) { return (int)said(ps5_syscall(SYS_unmount, (long)dir, flags, 0, 0, 0, 0)); }
+WRAPPER void *ps5_mmap(void *at, size_t len, int prot, int flags, int fd, long off) { return (void *)said(ps5_syscall(SYS_mmap, (long)at, (long)len, prot, flags, fd, off)); }
 WRAPPER int ps5_thr_self(long *id) { return (int)said(ps5_syscall(SYS_thr_self, (long)id, 0, 0, 0, 0, 0)); }
 WRAPPER int ps5_thr_set_name(long id, const char *name) { return (int)said(ps5_syscall(SYS_thr_set_name, id, (long)name, 0, 0, 0, 0)); }
 
@@ -281,7 +282,7 @@ plat_toast(const char *title, const char *detail, const char *icon) {
     if(rc >= 0) return;
   }
   char msg[2600];
-  snprintf(msg, sizeof(msg), "%s%s%s", title, *detail ? ". " : "", detail);
+  snprintf(msg, sizeof(msg), "%s%s%s", title, *detail ? "\n" : "", detail);
   plat_notify(msg);
 }
 
@@ -311,19 +312,6 @@ plat_mount_path_max(void) {
 }
 
 
-/* An app may still be reading from the overlay: wait a little for it, and
-   never pull the files away (EBUSY then). Forcing it broke the system's own
-   views stacked on the overlay until a restart. */
-int
-plat_unmount(const char *on) {
-  for(int i = 0; i < 15; i++) {
-    if(!unmount(on, 0)) return 0;
-    if(errno != EBUSY) return -1;
-    usleep(200 * 1000);
-  }
-  errno = EBUSY;
-  return -1;
-}
 
 
 int

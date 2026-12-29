@@ -35,6 +35,7 @@
 #include "log.h"
 #include "mounts.h"
 #include "platform.h"
+#include "running.h"
 #include "shellui.h"
 
 #define WATCH_FULL_SECONDS 30     /* look again even if the mount count is the same */
@@ -254,18 +255,17 @@ watch_views(int reset) {
       continue;
     }
     crumb(CRUMB_MAIN, "overlaying a new view %s", j->on);
-    int r = mount_overlay(st->dir, j->on);
+    int r = overlay_recorded(st->dir, j->on, st->real);
     if(r > 0) continue;
     if(r) {
       if(!watch_said(j->on)) log_err("new view %s: overlay refused (%s), trying again every %d s", j->on, strerror(errno), WATCH_RETRY_SECONDS);
       watch_refuse(j->on, tick);
       continue;
     }
-    if(record_mount(j->on, st->dir, st->real)) log_err("could not record mount %s", j->on);
     /* Against the stage folder: the theme's own files may have unsaved edits. */
     if(verify_plan(&st->plan, st->dir, j->on, "new view")) {
       log_err("new view %s: verification failed, removing overlay", j->on);
-      if(plat_unmount(j->on)) log_err("unmount %s failed: %s", j->on, strerror(errno));
+      if(take_out(j->on, UNMOUNT_TRIES) < 0) log_err("unmount %s failed: %s", j->on, strerror(errno));
       watch_refuse(j->on, tick);
       continue;
     }

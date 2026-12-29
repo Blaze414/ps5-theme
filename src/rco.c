@@ -77,7 +77,7 @@ rco_load(const char *path, rco_t *r) {
     close(fd);
     return -1;
   }
-  r->b = malloc((size_t)st.st_size);
+  r->b = big_alloc((size_t)st.st_size);
   while(r->b && r->n < (size_t)st.st_size) {
     ssize_t got = read(fd, r->b + r->n, (size_t)st.st_size - r->n);
     if(got <= 0) break;
@@ -472,9 +472,9 @@ rco_validate(const char *cand, const char *stock, char *why, size_t len) {
   ret = 0;
 
 done:
-  free(c.b);
+  big_free(c.b);
 done_s:
-  free(s.b);
+  big_free(s.b);
   return ret;
 }
 

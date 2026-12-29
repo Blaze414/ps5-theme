@@ -204,6 +204,30 @@ inside_writable_view(const char *on) {
   return strstr(on, "/user/") || strstr(on, "/original_user/") || strstr(on, "/system_ex/") || strstr(on, "/mnt/rnps");
 }
 
+static pthread_mutex_t overlay_change = PTHREAD_MUTEX_INITIALIZER;
+void overlays_lock(void)   { pthread_mutex_lock(&overlay_change); }
+void overlays_unlock(void) { pthread_mutex_unlock(&overlay_change); }
+
+void
+overlays_lock_crashed(void) {
+  for(int i = 0; i < 100 && pthread_mutex_trylock(&overlay_change); i++) usleep(10 * 1000);
+}
+
+int
+take_out(const char *on, int tries) {
+  for(;;) {
+    overlays_lock();
+    int rc = plat_is_our_mount(on, BASE_DIR "/") ? plat_unmount_once(on) : 1, e = errno;
+    overlays_unlock();
+    if(rc >= 0 || e != EBUSY || --tries <= 0) {
+      errno = e;
+      return rc;
+    }
+    usleep(200 * 1000);
+  }
+}
+
+
 /* The overlays to take out, shared by the threads taking them out. */
 typedef struct release_work {
   char (*list)[1024];
@@ -270,6 +294,7 @@ release_ordered(const char *under, int (*match)(const char *on), char (*recorded
   release_key_t *keys = malloc(sizeof(*keys) * RELEASE_MAX);
   int n = -1, buried = 0;
   if(gone) *gone = 0;
+  overlays_lock();   /* (the helpers below work for this caller) */
   if(live && order) n = plat_our_top_mounts(BASE_DIR "/", under, live, RELEASE_MAX, &buried, view);
   char (*list)[1024] = n >= 0 ? live : recorded;
   if(n < 0) n = nrecorded, buried = 0;
@@ -282,6 +307,7 @@ release_ordered(const char *under, int (*match)(const char *on), char (*recorded
       if(!plat_unmount_once(list[i])) out++;
       else (*stuck)++;
     }
+    overlays_unlock();
     free(live);
     free(view);
     free(keys);
@@ -322,6 +348,7 @@ release_ordered(const char *under, int (*match)(const char *on), char (*recorded
   }
   release_some(&w, pid > 0);
   for(int t = 0; t < started; t++) pthread_join(helpers[t], NULL);
+  overlays_unlock();
   *stuck += atomic_load(&w.stuck);
   if(gone) *gone = w.gone;
   free(order);

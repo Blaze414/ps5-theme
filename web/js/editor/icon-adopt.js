@@ -155,6 +155,7 @@ function titlesBody(asp) {
   }).join("");
   setTimeout(iconStyleShow);
   return `${iconStyleHtml()}
+    ${gameBgHtml()}
     <p class="note">A game whose pictures the theme changes can't be updated: choose <b>No theme</b> before an update, then apply the theme again.</p>
     ${groups.length > 12 ? `<div class="toolbar"><input type="search" data-filter-aspect="${asp.id}" placeholder="Search games and apps" value="${esc(state.filters[asp.id] || "")}" aria-label="Search games and apps"></div>` : ""}
     <div class="rows">${rows || `<p class="note">Nothing matches.</p>`}</div>

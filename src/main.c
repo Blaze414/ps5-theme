@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "api.h"
@@ -27,6 +28,7 @@
 #include "platform.h"
 #include "prefs.h"
 #include "running.h"
+#include "session.h"
 #include "shellui.h"
 #include "software.h"
 #include "status.h"
@@ -43,6 +45,8 @@ static int update_while_running;   /* (tests only: PS5THEME_TEST_UPDATE_WHILE_RU
 
 #define TAKEOVER_ASK_SECONDS 10    /* for the running copy's web server to answer */
 #define STARTING_SECONDS     120   /* a copy younger than this that doesn't answer yet is starting, not stuck */
+#define HOME_CRASHES      3              /* the home screen crashing this often within this long takes the theme down */
+#define HOME_CRASH_WINDOW (24 * 60 * 60)
 #define WEB_STACK_SIZE   (1024 * 1024)
 
 #define APP_RETRY_SECONDS (30 * 60)   /* between tries of the Themes App's first install (offline, say) */
@@ -97,7 +101,7 @@ main(void) {
 
 static int
 run(void) {
-  char fw[16], active[128], current[128] = {0}, taken_down[256] = "";
+  char fw[16], active[128], current[128] = {0}, taken_down[320] = "";
   pthread_t web;
   pthread_attr_t attr;
 
@@ -191,17 +195,21 @@ int starting_s = STARTING_SECONDS;
     if(take_over(running)) {
       update_trial_ends();
       log_err("the running copy did not hand over; this copy exits");
-      notify("ps5-theme: the running copy did not hand over. Start ps5-theme-stop, then ps5-theme again.");
+      notify("ps5-theme: the running copy did not hand over.\nStart ps5-theme-stop, then ps5-theme again.");
       return 1;
     }
   } else if(running_version() >= 0) {
     /* A copy from before 1.23 holds no lock and can't hand over. */
     log_err("an older copy without hand-over is running; this copy exits");
-    notify("ps5-theme: an older copy is still running. Restart the console to finish the update.");
+    notify("ps5-theme: an older copy is still running.\nRestart the console to finish the update.");
     return 1;
   }
   record_running();
   plat_set_name(TITLE_ID);   /* the name etaHEN knows a running plugin by */
+  /* Before the home screen's guard, which keeps the note this reads, and before a crash of the last copy is said. */
+  read_active(active, sizeof(active));
+  int held = session_begins(active, taken_down, sizeof(taken_down));
+  if(held) snprintf(current, sizeof(current), "%s", active);   /* (off even if "none" could not be written) */
   software_resume();         /* an update of the app cut off by the last copy's end */
   /* Uploads cut off by the last copy's end (a crash, a power loss): none is being received now, as only the copy
      holding the lock receives any. */
@@ -242,7 +250,7 @@ int starting_s = STARTING_SECONDS;
   char listing[PATH_MAX];
   asset_listing_path(listing, sizeof(listing));
   read_active(active, sizeof(active));
-  int adopted = strcmp(active, "none") && !access(listing, F_OK) && !adopt_live(active);
+  int adopted = !held && strcmp(active, "none") && !access(listing, F_OK) && !adopt_live(active);
   if(adopted) {
     char title[128];
     theme_title(active, title, sizeof(title));
@@ -287,6 +295,10 @@ int starting_s = STARTING_SECONDS;
   }
   pthread_attr_destroy(&attr);
 
+  if(held) notify("%s\nPut it back in the manager when you're ready.", taken_down);
+  int off = 0;            /* a theme taken down whose choice couldn't be written: off all the same */
+  unsigned lost = 0;      /* home screens that crashed, counted so far, and when the last ones did */
+  time_t lost_at[HOME_CRASHES] = {0};
   int tile_warned = 0;
   char ip[32];
   lan_address(ip, sizeof(ip));
@@ -304,7 +316,9 @@ int starting_s = STARTING_SECONDS;
   for(;;) {
     /* Not while the home screen closes: with no copy running, nothing would take ours out of it. */
     if(!shellui_closing() && handoff_due()) {
+      overlays_lock();   /* for good: the guard never ends half way */
       log_msg("handing over to the new copy; the theme stays as it is");
+      session_ends();
       log_sync();
       plat_exit(0);   /* the overlays stay; the lock is released with the process */
     }
@@ -316,7 +330,9 @@ int starting_s = STARTING_SECONDS;
       int stuck, out = release_titles(&stuck);
       log_msg("stopping on request: the theme stays; %d overlay(s) of games' and apps' pictures taken out; they go back when the home screen next starts", out);
       if(stuck) log_err("%d overlay(s) of games' and apps' pictures are in use and stay", stuck);
+      overlays_lock();   /* as above */
       update_trial_ends();
+      session_ends();
       log_sync();
       plat_exit(0);   /* (the stop tool, which asked, says so on the console) */
     }
@@ -344,11 +360,14 @@ int starting_s = STARTING_SECONDS;
       if(ip[0]) notify("ps5-theme: the Themes tile is slow to register. The manager works now at http://%s:%d", ip, WEB_PORT);
       else notify("ps5-theme: the Themes tile is slow to register; the theme manager still works.");
     }
+    int forced = status_take_request();   /* (first: the choice is written before it is asked for) */
     read_active(active, sizeof(active));
-    int forced = status_take_request();
+    if(forced) off = 0;
+    if(off) snprintf(active, sizeof(active), "none");
 
     if(forced || strcmp(active, current)) {
       int theme = strcmp(active, "none") != 0;
+      session_applying(theme);
       status_apply_begins(theme ? active : "", current[0] != 0);
       if(theme) {
         set_progress(0, "Starting");
@@ -376,13 +395,35 @@ int starting_s = STARTING_SECONDS;
           set_result("No theme: the console's own look.");
           if(current[0]) notify("ps5-theme: stock theme restored");
         }
+        status_apply_ends("", 1);
       }
+      if(strcmp(active, current)) memset(lost_at, 0, sizeof(lost_at));   /* (another theme's crashes) */
       snprintf(current, sizeof(current), "%s", active);
+      if(theme) session_applying(0);
       crumb(CRUMB_MAIN, "idle");
       watch_views(1);
     }
     if(shellui_records_stale()) tidy_records();
     if(shellui_replan_due()) watch_look_now();
+    /* The home screen crashing now and then, too slowly for the watcher's count: by the console's clock, so rest mode
+       counts between them. Before its successor's views are covered. */
+    int often = 0;
+    for(; lost != shellui_lost(); lost++) {
+      memmove(lost_at, lost_at + 1, sizeof(lost_at) - sizeof(*lost_at));
+      lost_at[HOME_CRASHES - 1] = strcmp(current, "none") ? time(NULL) : 0;
+      often = lost_at[0] && lost_at[HOME_CRASHES - 1] - lost_at[0] <= HOME_CRASH_WINDOW;
+    }
+    if(often) {
+      char title[128];
+      theme_title(current, title, sizeof(title));
+      memset(lost_at, 0, sizeof(lost_at));
+      snprintf(taken_down, sizeof(taken_down), "%s was taken down: the home screen crashed %d times within a day with it applied.",
+               title, HOME_CRASHES);
+      log_err("%s", taken_down);
+      notify("%s", taken_down);
+      if((off = write_active("none") != 0)) log_err("could not select the stock theme; it stays off until a theme is chosen");
+      continue;
+    }
     if(watch_views(0)) {
       /* The console's interface keeps crashing with this theme: back to stock at once, and not again at the next
          start. */
@@ -392,7 +433,7 @@ int starting_s = STARTING_SECONDS;
                "%s was taken down: the console's interface kept restarting with it applied (%s).", title,
                watch_crash_app());
       notify("ps5-theme: '%s' was taken down because the console's interface kept restarting with it", title);
-      if(write_active("none")) log_err("could not select the stock theme");
+      if((off = write_active("none") != 0)) log_err("could not select the stock theme; it stays off until a theme is chosen");
       continue;
     }
     /* Wait for the next second or a mount change: a new view to cover at

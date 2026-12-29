@@ -33,6 +33,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rco_fixture import Rco, SHAPES, COLORS_DEFAULT, COLORS_PS2, hevag, palette_png, png_chunk, sample as rco_sample  # noqa: E402
 import font_fixture  # noqa: E402
+from media_fixture import apng, box, jpeg_header, jpeg_progressive, zero_bits, mp4, webp_header  # noqa: E402
 
 ASAN = os.environ.get("PS5THEME_TEST_BINARY", "build-host/ps5-theme-asan")   # (run.sh tsan: the ThreadSanitizer build)
 STOP_TOOL = "build-host/ps5-theme-stop"
@@ -215,7 +216,7 @@ WEB_LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../web/js
 RCO_JS = """
 const fs = require("fs"), zlib = require("zlib");
 const lib = (...n) => n.map(x => fs.readFileSync(require("path").join(process.argv[2], x + ".js"), "utf8")).join("\\n");
-const block = lib("rco");
+const block = lib("rco", "apng");
 const R = new Function("esc", block + ";return { rcoParse, rcoPictures, rcoRebuild, numberSvg, numberPicture, rcoData };")(s => String(s));
 (async () => {
   const stock = new Uint8Array(fs.readFileSync(process.argv[3]));
@@ -328,7 +329,7 @@ console.log(JSON.stringify({ taken: Object.fromEntries([...merged.keys()].map(k 
 PICTURE_JS = """
 const fs = require("fs"), zlib = require("zlib");
 const lib = (...n) => n.map(x => fs.readFileSync(require("path").join(process.argv[2], x + ".js"), "utf8")).join("\\n");
-const block = lib("rco");
+const block = lib("rco", "apng");
 const R = new Function("esc", block + ";return { rcoParse, rcoPictures, rcoRebuild, rcoData, svgWithImage, numberPicture, tileTitle };")(s => String(s));
 (async () => {
   const stock = new Uint8Array(fs.readFileSync(process.argv[3]));
@@ -364,19 +365,6 @@ def at9_music(stock_path, seconds, hz=440):
     return open(out, "rb").read()
 
 
-def jpeg_header(w, h):
-    """Smallest byte sequence our parser accepts as a JPEG of w x h."""
-    sof = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, h, w, 1) + b"\x01\x11\x00"
-    return b"\xff\xd8" + b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\0" + b"\0" * 9 + sof + b"\xff\xd9"
-
-
-def webp_header(w, h, fill=0):
-    """Smallest byte sequence our parser accepts as a lossy WebP of w x h,
-    like the pictures the console downloads from PlayStation Network."""
-    vp8 = b"\x10\x02\x00" + b"\x9d\x01\x2a" + struct.pack("<HH", w, h) + bytes([fill]) * 16
-    return b"RIFF" + struct.pack("<I", 12 + len(vp8)) + b"WEBPVP8 " + struct.pack("<I", len(vp8)) + vp8
-
-
 def copy_program(src, dst):
     """A program copied where an earlier one may still be running: beside it, then renamed
     over it (writing into a running program fails with "Text file busy" on a native kernel)."""
@@ -400,6 +388,7 @@ def build_console():
     write(f"{HOME}/icon.png", png(96, 96, (200, 200, 200)))
     write(f"{HOME}/icon@2x.png", png(192, 192, (200, 200, 200)))
     write(f"{HOME}/strings.json", b'{"title":"Home"}')
+    write(f"{HOME}/label.png", png(40, 20, (4, 5, 6)))
     write(f"{HOME}/sub/deep.png", png(32, 32, (1, 2, 3)))
     write(f"{OTHER}/target.png", png(64, 64, (9, 9, 9)))
     os.symlink(OTHER, f"{HOME}/linkdir")
@@ -422,7 +411,8 @@ def build_console():
     write(f"{SYSA}/welcome-hub-background-0-4k.jpg", jpeg_header(96, 54))
     write(f"{MEDIA}/anim/spinner.json", b'{"v":"5.7","w":100,"h":100,"layers":[]}')
     write(f"{MEDIA}/icons/star.svg", b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>')
-    write(f"{MEDIA}/video/loop.mp4", b"\x00\x00\x00\x18ftypisom" + b"\0" * 40)
+    write(f"{MEDIA}/video/loop.mp4", mp4())
+    write(f"{MEDIA}/anim/dots.png", apng())
     write(f"{MEDIA}/bundle.js", b"console.log(1)")
     write(f"{VSH}/bg_hub_default.dds.zst", zstd_cli(dds_bc7(256, 128, fill=bytes(range(7, 256)) * 300)))
     write(f"{VSH}/eboot_like.rco", b"\0" * 64)
@@ -473,7 +463,7 @@ def build_console():
           + b"w" * 4070 + b"titleId=PPSA06666/user/catalog_downloader/conceptmeta/888888/icon0.png\x00")
     write(f"{PS4_APP}/param.sfo", sfo("Test App"))
     write(UI_RCO, rco_sample(lambda w, h: png(w, h, (90, 90, 90)), lambda: SVG_ICON, hevag(),
-                             COLORS_DEFAULT, COLORS_PS2))
+                             COLORS_DEFAULT, COLORS_PS2, apng(frames=4, size=(10, 8))))
     write(f"{VSH}/bgm_home.at9", at9_stock())
     write(f"{VSH}/sfx_quiet.at9", at9_stock(10, 3, 0))        # silent: codes only 3 bands
     write(f"{VSH}/sfx_transition.at9", at9_stock(3, 3, 0.05, 6))   # as 13.42's: never above precision 6
@@ -620,10 +610,13 @@ S = {}  # shared state between ordered tests
 
 def t_startup():
     s = status()
-    assert s["fw"] == "13.42" and s["version"] == "2.17" and s["themes"] == [], s
+    assert s["fw"] == "13.42" and s["version"] == "2.24" and s["themes"] == [], s
     listing = open(f"{BASE}/dump/assets-v2-13.42.txt").read()
     assert f"{VSH}/bg_hub_default.dds.zst" in listing
     assert f"{HOME}/bg.png" in listing and "/mnt/rnps/apps/NPXS40099/a.png" in listing
+    end = time.time() + 10
+    while not os.path.exists("/tmp/tile-registered") and time.time() < end:   # (the last step of putting the tile in)
+        time.sleep(0.05)
     param = open("/user/app/THEM00001/sce_sys/param.json").read()
     assert '"deeplinkUri":"http://127.0.0.1:8095/"' in param and '"titleId":"THEM00001"' in param
     assert open("/user/app/THEM00001/sce_sys/icon0.png", "rb").read() == open("assets/icon0.png", "rb").read()   # the tile, not the page's logo
@@ -666,6 +659,29 @@ def get_full(path, headers=None):
     data = res.read()
     conn.close()
     return res.status, {k.lower(): v for k, v in res.getheaders()}, data
+
+
+def t_a_stalled_page_blocks_nobody():
+    """A browser reads six files at once, and a phone that fell asleep reads none of them on: the manager answers
+    everyone else at once all the same."""
+    big, held = f"{APPS}/NPXS49999/assets/stalled.png", []
+    write(big, png(1, 1, (1, 2, 3)) + bytes(24 << 20))   # (more than the sockets take in by themselves)
+    try:
+        for _ in range(6):
+            s = socket.socket()
+            s.settimeout(5)   # (less than the 15 s after which the plugin gives one up)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            s.connect(("127.0.0.1", PORT))
+            s.sendall(f"GET /api/asset?{urllib.parse.urlencode({'path': big})} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\n\r\n".encode())
+            assert s.recv(15) == b"HTTP/1.1 200 OK"
+            held.append(s)
+        began = time.time()
+        status()
+        assert time.time() - began < 3, time.time() - began
+    finally:
+        for s in held:
+            s.close()
+        shutil.rmtree(f"{APPS}/NPXS49999")
 
 
 def t_ui_and_icon_served():
@@ -738,14 +754,14 @@ def t_upload_is_verified():
     assert call("PUT", "/api/theme/file", {"id": "night", "path": f"{HOME}/bg.png"}, b"x",
                 headers={"Content-Length": str(40 << 20)})[0] == 413
 
-    assert put_file("night", f"{HOME}/strings.json", b'{"title":"Night"}')[0] == 200
+    assert put_file("night", f"{HOME}/label.png", png(40, 20, (7, 7, 7)))[0] == 200
     assert put_file("night", f"{HOME}/linkdir/target.png", png(64, 64, (255, 0, 255)))[0] == 200
     S["icon2x"] = png(192, 192, (10, 200, 10))
     assert put_file("night", f"{HOME}/icon@2x.png", S["icon2x"])[0] == 200
 
     code, r = call("GET", "/api/theme/files", {"id": "night"})
     files = {f["path"] for f in r["files"]}
-    assert files == {f"{HOME}/bg.png", f"{HOME}/strings.json", f"{HOME}/linkdir/target.png", f"{HOME}/icon@2x.png"}, files
+    assert files == {f"{HOME}/bg.png", f"{HOME}/label.png", f"{HOME}/linkdir/target.png", f"{HOME}/icon@2x.png"}, files
     leftovers = [f for _, _, fs in os.walk(f"{BASE}/themes") for f in fs if f.endswith((".part", ".tmp"))]
     assert not leftovers, leftovers
 
@@ -762,7 +778,7 @@ def t_apply_verifies_and_is_read_only():
 
     assert crc_file(f"{HOME}/bg.png") == zlib.crc32(S["bg"])
     assert crc_file(f"{HOME}/icon@2x.png") == zlib.crc32(S["icon2x"])
-    assert open(f"{HOME}/strings.json", "rb").read() == b'{"title":"Night"}'
+    assert open(f"{HOME}/label.png", "rb").read() == png(40, 20, (7, 7, 7))
     assert crc_file(f"{HOME}/icon.png") == S["stock_icon"]
     assert crc_file(f"{OTHER}/target.png") == S["stock_target"], "write escaped through a symlink"
     assert "reached through a symlink" in log_text()
@@ -898,8 +914,8 @@ def recorded_mounts():
         return []
 
 
-def reboot_console():
-    """Like a reboot: the plugin stops and every overlay is gone."""
+def reboot_console(clean=True):
+    """Like a reboot: the plugin stops and every overlay is gone. Not clean: the console went down by itself."""
     S["plugin"].kill()
     for on in reversed(recorded_mounts()):
         if EMULATED:
@@ -907,6 +923,8 @@ def reboot_console():
             os.rename(on + ".ps5theme-under", on)
         else:
             subprocess.run(["umount", on], check=True)
+    if clean and os.path.exists(f"{BASE}/session"):   # (the system says so before it restarts)
+        write(f"{BASE}/session", b"closing warned\n")
 
 
 def t_stock_copy_follows_the_system_folder():
@@ -991,8 +1009,13 @@ def t_stage_folders_reused_without_links():
     assert put_file("big", f"{BULK}/hero.png", png(100, 100, (9, 9, 99)))[0] == 200
     night = live_stage(HOME)
     seen = progress_during(lambda: apply_and_wait("big"))
-    copying = [t for _, t in seen if re.fullmatch(r"Preparing the theme: \d+ of 7\d MB", t)]
+    copying = [(p, t) for p, t in seen if re.fullmatch(r"Preparing the theme: \d+ of 7\d MB", t)]
     assert copying, seen
+    # and the percentage follows it: half the MB, half of the copying's share of the bar (50 to 95 where the system's
+    # folder was kept first, as here).
+    for p, t in copying:
+        done, total = map(int, re.findall(r"\d+", t))
+        assert abs(p - (50 + 45 * done / total)) <= 3, (p, t)
     percents = [p for p, _ in seen]
     assert percents == sorted(percents), seen
     assert stage_records("spare") == [night] and not mounts_on(HOME), "the previous theme's folder was not kept"
@@ -1003,6 +1026,18 @@ def t_stage_folders_reused_without_links():
     assert "1 of 1 folder(s) reused" in last and "0 file(s) compared by content" in last, last
     assert crc_file(f"{HOME}/bg.png") == zlib.crc32(S["bg"]) and not mounts_on(BULK)
     assert stage_records("spare") == [big] and len(os.listdir(f"{BASE}/stage")) == 2, os.listdir(f"{BASE}/stage")
+
+    # Every later copy of that folder (its original is kept by now) has the bar from 11 to 95 to itself.
+    assert put_file("big", f"{BULK}/hero.png", png(100, 100, (99, 9, 9)))[0] == 200
+    seen = progress_during(lambda: apply_and_wait("big"))
+    copying = [(p, t) for p, t in seen if re.fullmatch(r"Preparing the theme: \d+ of 7\d MB", t)]
+    assert copying, seen
+    for p, t in copying:
+        done, total = map(int, re.findall(r"\d+", t))
+        assert abs(p - (11 + 84 * done / total)) <= 3, (p, t)
+    percents = [p for p, _ in seen]
+    assert percents == sorted(percents), seen
+    apply_and_wait("night")
     assert call("DELETE", "/api/themes", {"id": "big"})[0] == 200
 
     S["plugin"].term()
@@ -1176,6 +1211,46 @@ def t_crash_loop_takes_theme_down():
     wait_applied("night")
 
 
+def t_crash_loop_when_the_choice_cant_be_written():
+    """A theme taken down for crashing the interface, on a disk that takes no write: "none" can't be recorded, and the
+    theme stays off all the same, and isn't put back a second later, until a theme is chosen."""
+    if EMULATED:
+        print("      (skipped: needs real mounts)", flush=True)
+        return
+    boxes = []
+
+    def restart(n):
+        box = f"/mnt/sandbox/FULLAPP_{n:03}/system_ex"
+        os.makedirs(box, exist_ok=True)
+        subprocess.run(["mount", "--bind", "/system_ex", box], check=True)
+        boxes.append(box)
+    try:
+        restart(0)
+        apply_and_wait("night")
+        time.sleep(2)                       # the watcher has seen the app once
+        write("/tmp/ps5-theme-fail-fsync", b"")
+        for n in range(1, 4):
+            restart(n)
+            time.sleep(1.5)
+        end = time.time() + 15
+        while status()["applied"]:
+            assert time.time() < end, "the theme was not taken down"
+            time.sleep(0.2)
+        assert "could not select the stock theme; it stays off until a theme is chosen" in log_text()
+        assert open(f"{BASE}/active").read().strip() == "night"     # (the disk took nothing)
+        for _ in range(20):                 # looked at every second: never put back
+            assert not status()["applied"] and not mounts_on(HOME) and crc_file(f"{HOME}/bg.png") == S["stock_bg"], status()
+            time.sleep(0.2)
+        os.unlink("/tmp/ps5-theme-fail-fsync")
+        apply_and_wait("night")             # chosen again: on
+        assert crc_file(f"{HOME}/bg.png") == zlib.crc32(S["bg"])
+    finally:
+        if os.path.exists("/tmp/ps5-theme-fail-fsync"):
+            os.unlink("/tmp/ps5-theme-fail-fsync")
+        for box in reversed(boxes):
+            subprocess.run(["umount", "-l", box])
+
+
 def t_busy_overlay_is_never_forced():
     """An overlay an app is still reading is never pulled away (on the console
     that broke the system's views stacked on it, and apps wouldn't start until
@@ -1299,11 +1374,12 @@ def seal(data):
     return data[:at] + hashlib.sha256(blank).hexdigest().encode() + data[at + 64:]
 
 
-def take_over(path, data, version, boot=False):
+def take_over(path, data, version, boot=False, slow=0):
     """Put a newer copy at `path` and let a stand-in for the ELF loader on port
     9021 run what the plugin sends it. Returns what the loader received, once
     the new copy has taken over and the old one has exited. With `boot`, the
-    old copy is started only then, as etaHEN does after a restart."""
+    old copy is started only then, as etaHEN does after a restart. With
+    `slow`, what was sent takes that many seconds to come up."""
     if not boot:
         s = wait_applied("night")
         assert not s["applying"], s
@@ -1330,6 +1406,7 @@ def take_over(path, data, version, boot=False):
         write("/tmp/ps5-theme-new.part", got)
         os.chmod("/tmp/ps5-theme-new.part", 0o755)
         os.rename("/tmp/ps5-theme-new.part", "/tmp/ps5-theme-new")
+        time.sleep(slow)
         S["new"] = Plugin(binary="/tmp/ps5-theme-new", env={"PS5THEME_TEST_VERSION": version})
         started.set()
 
@@ -1344,7 +1421,7 @@ def take_over(path, data, version, boot=False):
         if boot:
             S["plugin"] = Plugin()
         old = S["plugin"]
-        assert started.wait(45), "the newer copy was not started"
+        assert started.wait(45 + slow), "the newer copy was not started"
         end = time.time() + 30
         while old.alive():
             assert time.time() < end, "the old copy did not hand over"
@@ -1576,6 +1653,27 @@ def t_update_proves_itself_first():
             srv.close()
         shutil.rmtree("/data/pldmgr", ignore_errors=True)
         for path in (dropped, trial):
+            if os.path.exists(path):
+                os.unlink(path)
+        S["plugin"].term()
+        S["plugin"] = Plugin()
+        wait_applied("night")
+
+
+def t_update_slow_to_start():
+    """A new version that takes its time to come up (43 s on a console that hung, 2026-12-29) hasn't failed: nothing says
+    so, it is sent only once, and it takes over when it is there."""
+    S["plugin"].term()
+    S["plugin"] = Plugin()
+    wait_applied("night")
+    data, dropped, start = plain_elf("9.91"), f"{BASE}/update/ps5-theme.elf", len(log_text())
+    try:
+        assert take_over(dropped, data, "9.91", slow=45) == data
+        text = log_text()[start:]
+        assert "didn't prove itself" not in text and "9.91 didn't finish" not in open("/tmp/notifications.txt").read(), text[-1500:]
+        assert text.count("starting it") == 1, text[-1500:]
+    finally:
+        for path in (dropped, f"{BASE}/update-trial"):
             if os.path.exists(path):
                 os.unlink(path)
         S["plugin"].term()
@@ -1846,8 +1944,12 @@ def clear_sandboxes():
             subprocess.run(["umount", "-l", point])
     shutil.rmtree("/mnt/sandbox", ignore_errors=True)
     # The numbers start again from here, as after a console restart: so does
-    # the plugin, which remembers the ShellUI sandboxes it saw close.
+    # the plugin, which remembers the ShellUI sandboxes it saw close. So does
+    # what it knows of the system's warning: tests that close a home screen
+    # with none, as a rest, are of a console where it can't be read.
     S["plugin"].term()
+    if os.path.exists(f"{BASE}/session"):
+        os.remove(f"{BASE}/session")
     S["plugin"] = Plugin()
     wait_applied(status()["active"] if status()["active"] != "none" else "")
 
@@ -2080,7 +2182,7 @@ def t_no_stop_while_the_home_screen_has_the_font():
         at = len(notes())
         run = run_tool()
         assert run.returncode == 0, (run.stdout, run.stderr)
-        assert ("the theme's font is still in the home screen. Restart the console before starting ps5-theme again."
+        assert ("the theme's font is still in the home screen.\nRestart the console before starting ps5-theme again."
                 in notes()[at:]), notes()[at:][-600:]
         assert crc_file(f"{view}/SST-Roman.otf") == zlib.crc32(good)
         assert [l for l in recorded_mounts() if l.endswith("/common/font")], recorded_mounts()
@@ -2675,6 +2777,9 @@ def t_pictures_are_revalidated():
     assert put_file("reval", f"{HOME}/bg.png", b)[0] == 200
     code, h3, body = get_full(url, {"If-None-Match": h["etag"]})
     assert code == 200 and body == b and h3["etag"] != h["etag"], (code, h3)
+    # The console's own system files change with the firmware only: the browser may keep those for ten minutes.
+    code, h4, _ = get_full("/api/asset?" + urllib.parse.urlencode({"path": f"{HOME}/bg.png"}))
+    assert code == 200 and h4["cache-control"] == "private, max-age=600", h4
     assert call("DELETE", "/api/themes", {"id": "reval"})[0] == 200
 
 
@@ -2687,12 +2792,123 @@ def t_log_rotates():
     assert call("DELETE", "/api/themes", {"id": "rot"})[0] == 200
 
 
+def t_signed_exports():
+    """An export's list of files is signed with a key made on the console once signing is turned on (checked here with
+    openssl), and only that signature, over that list, under that name, passes. The key can't be read through the
+    manager; the same signer is known the second time, and another one with the same name is said to be another."""
+    hexd = lambda n: "%064x" % n
+    assert call("GET", "/api/signing") == (200, {"name": "", "code": ""})
+    assert call("POST", "/api/signing/export", {"digest": hexd(5)})[0] == 409          # off
+    for bad in ("", " x", "a\nb", "a" * 64, "abc\u202edef", "z\u200bz"):
+        assert call("POST", "/api/signing", {"name": bad})[0] == 400, repr(bad)
+    code, on = call("POST", "/api/signing", {"name": "Zoë & Co"})
+    assert code == 200 and on["name"] == "Zoë & Co" and len(on["code"]) == 19, on
+    code, s = call("POST", "/api/signing/export", {"digest": hexd(5)})
+    assert code == 200 and s["name"] == "Zoë & Co" and len(s["key"]) == 130 and len(s["sig"]) == 128, s
+
+    point, sig = bytes.fromhex(s["key"]), bytes.fromhex(s["sig"])
+    der = lambda b: (lambda v: b"\x02" + bytes([len(v)]) + v)((b"\0" if b.lstrip(b"\0")[0] & 0x80 else b"") + b.lstrip(b"\0"))
+    both = der(sig[:32]) + der(sig[32:])
+    write("/tmp/sign.der", bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200") + point)
+    write("/tmp/sign.sig", b"\x30" + bytes([len(both)]) + both)
+    write("/tmp/sign.txt", f"PS5 Themes export 1\nZoë & Co\n{hexd(5)}".encode())
+    out = subprocess.run(["openssl", "dgst", "-sha256", "-verify", "/tmp/sign.der", "-keyform", "DER", "-signature", "/tmp/sign.sig",
+                          "/tmp/sign.txt"], capture_output=True, text=True)
+    assert "Verified OK" in out.stdout, out.stdout + out.stderr
+
+    good = {"digest": hexd(5), "name": s["name"], "key": s["key"], "sig": s["sig"]}
+    assert call("POST", "/api/signing/check", good) == (200, {"code": on["code"], "mine": True, "seen": False, "other": ""})
+    assert call("POST", "/api/signing/check", good)[1]["seen"] is True
+    flip = lambda h, i: h[:i] + ("0" if h[i] != "0" else "1") + h[i + 1:]
+    for change in ({"digest": hexd(6)}, {"name": "Zoe & Co"}, {"sig": flip(s["sig"], 70)}, {"key": flip(s["key"], 90)}, {"sig": "0" * 128},
+                   {"sig": "f" * 128}, {"key": "04" + "0" * 128}, {"key": "00" + s["key"][2:]}, {"sig": "undefined"}, {"key": ""},
+                   {"sig": s["sig"].upper()}, {"sig": s["sig"] + "00"}, {"name": "x" * 200}, {"digest": "5"}):
+        code, r = call("POST", "/api/signing/check", {**good, **change})
+        assert code == 422 and "signature" in r["error"], (change, code, r)
+
+    # Another name keeps the key; off deletes it, and on again makes another.
+    secret = open("/data/ps5-theme/signing").read().split("\n")[0]
+    assert len(secret) == 64
+    code, renamed = call("POST", "/api/signing", {"name": "Ann"})
+    assert renamed == {"name": "Ann", "code": on["code"]}, renamed
+    ann = call("POST", "/api/signing/export", {"digest": hexd(9)})[1]
+    assert call("POST", "/api/signing/check", {"digest": hexd(9), **ann})[1]["seen"] is True
+    for path, params in (("/api/signing", {}), ("/api/log", {}), ("/api/status", {}), ("/api/storage", {}), ("/api/settings", {}),
+                         ("/api/asset", {"path": "/data/ps5-theme/signing"}), ("/api/theme/file", {"id": "night", "path": "/data/ps5-theme/signing"}),
+                         ("/api/theme/file", {"id": "night", "path": "/../../signing"}), ("/api/crash", {"name": "../signing"}),
+                         ("/api/diag/procs", {}), ("/api/diag/watch", {"id": "PPSA01234", "seconds": "1"})):
+        assert secret not in str(call("GET", path, params)[1]), path
+    assert call("DELETE", "/api/signing") == (200, {"name": "", "code": ""}) and not os.path.exists("/data/ps5-theme/signing")
+    assert call("DELETE", "/api/signing")[0] == 200
+    other = call("POST", "/api/signing", {"name": "Ann"})[1]
+    assert other["code"] != on["code"]
+    s2 = call("POST", "/api/signing/export", {"digest": hexd(9)})[1]
+    r = call("POST", "/api/signing/check", {"digest": hexd(9), **s2})[1]
+    assert r == {"code": other["code"], "mine": True, "seen": False, "other": on["code"]}, r
+    # A damaged key file is no key, and is replaced when signing is turned on again.
+    write("/data/ps5-theme/signing", b"f" * 64 + b"\nAnn\n")
+    assert call("GET", "/api/signing")[1]["name"] == ""
+    assert call("POST", "/api/signing", {"name": "Ann"})[0] == 200
+    assert call("DELETE", "/api/signing")[0] == 200
+
+
+def t_broken_files():
+    """For every kind of file a theme can replace: the system's own passes, and the same file cut short anywhere, empty,
+    of another kind, or full of rubbish after its first bytes is refused, with the plugin still there. Then what only a
+    JPEG's decoder would meet: codes that don't exist, blocks missing, passes out of order, tables that aren't there."""
+    assert call("POST", "/api/themes", {"id": "broken", "name": "Broken"})[0] == 200
+    seen, wrong = {}, []
+    assets = call("GET", "/api/assets", {"limit": 100000})[1]["assets"]
+    for a in assets + [{"path": f"{CONCEPT}/icon0.png"}]:        # (a store picture: a WebP by a PNG's name)
+        kind = "webp" if a["path"].startswith(CONCEPT) else "dds.zst" if a["path"].endswith(".dds.zst") else a["path"].rsplit(".", 1)[1].lower()
+        if kind in seen or kind not in ("png", "jpg", "webp", "svg", "wav", "at9", "ttf", "otf", "mp4", "dds.zst", "dds", "rco"):
+            continue
+        data = open(a["path"], "rb").read()
+        if put_file("broken", a["path"], data)[0] != 200:
+            continue                                    # a stand-in on this rig that isn't a whole file
+        seen[kind] = a["path"]
+        n = len(data)
+        bad = {f"cut at {k}": data[:k] for k in sorted({1, 4, 12, 40, n // 4, n // 2, n * 3 // 4, n - 9, n - 3}) if 0 < k < n}
+        bad.update({"zeros": data[:16] + bytes(max(n - 16, 1)), "noise": data[:16] + random.Random(7).randbytes(max(n - 16, 64)),
+                    "text": b"not one of these" * 9, "program": b"\x7fELF" + bytes(200)})
+        for how, b in bad.items():
+            code, r = put_file("broken", a["path"], b)
+            if code != 422:
+                wrong.append((kind, how, n, code, r))
+        assert call("DELETE", "/api/theme/file", {"id": "broken", "path": a["path"]})[0] == 200
+    assert S["plugin"].alive()
+    assert not wrong, wrong
+    print("   ", "kinds:", " ".join(sorted(seen)))
+    assert len(seen) == 12, seen
+
+    jpg = f"{SYSA}/welcome-hub-background-0-4k.jpg"
+    w, h = 96, 54
+    for good in (jpeg_header(w, h), jpeg_header(w, h, comps=3), jpeg_progressive(w, h), jpeg_progressive(w, h, scans=1)):
+        code, r = put_file("broken", jpg, good)
+        assert code == 200, r
+    one = lambda *parts: jpeg_header(w, h, scan=b"".join(parts))
+    for data, needle in [
+        (one(b"\xff\0" * 40), "picture data is damaged"), (one(zero_bits(8)), "picture data is damaged"),
+        (one(zero_bits(2 * 84), b"\xff\xd0"), "structure is damaged"), (one(zero_bits(2 * 84) + bytes(9)), "structure is damaged"),
+        (jpeg_header(w, h, comps=2), "in colour"), (jpeg_header(w, h, comps=4), "in colour"), (jpeg_header(w, h, sof=0xc9), "kind of JPEG"),
+        (jpeg_header(w, h, drop=("dqt",)), "structure is damaged"), (jpeg_header(w, h, drop=("dc",)), "structure is damaged"),
+        (jpeg_header(w, h, drop=("ac",)), "structure is damaged"), (jpeg_header(w, h, drop=("sos",)), "no picture"),
+        (jpeg_header(w, h, quant=9), "structure is damaged"), (jpeg_header(w, h, code=3), "structure is damaged"),
+        (jpeg_header(w, h, end=b""), "cut short"), (jpeg_progressive(w, h)[:-2], "cut short"),
+        (jpeg_progressive(w, h).replace(b"\1\1\0\0\0\1", b"\1\1\0\5\4\1"), "structure is damaged"),
+        (jpeg_progressive(w, h, scans=0), "no picture"),
+    ]:
+        code, r = put_file("broken", jpg, data)
+        assert code == 422 and needle in r["error"], (needle, code, r)
+    assert call("DELETE", "/api/themes", {"id": "broken"})[0] == 200
+
+
 def t_media_policy():
     code, r = call("GET", "/api/assets", {"q": "NPXS40012"})
     kinds = {a["path"].rsplit("/", 1)[1]: a["kind"] for a in r["assets"]}
-    assert kinds == {"move.wav": "audio", "ui.ttf": "font", "spinner.json": "json", "star.svg": "svg",
+    assert kinds == {"move.wav": "audio", "ui.ttf": "font", "dots.png": "image", "star.svg": "svg",
                      "loop.mp4": "video"}, kinds
-    assert r["protected"] == 2, r
+    assert r["protected"] == 3, r
     assert call("POST", "/api/themes", {"id": "media", "name": "Media"})[0] == 200
     assert put_file("media", f"{MEDIA}/bundle.js", b"alert(1)")[0] == 403
     assert put_file("media", f"{MEDIA}/lib/native.sprx", b"\x7fELF")[0] == 403
@@ -2707,15 +2923,33 @@ def t_media_policy():
         ("sounds/move.wav", b"RIFF\x30\x00\x00\x00WAVE" + b"LIST\xf7\xff\xff\xff" + bytes(28), 422, "valid WAV"),
         ("fonts/ui.ttf", font_fixture.font("tt", glyphs=130), 200, None),
         ("fonts/ui.ttf", b"wOFF" + b"\0" * 80, 422, "web fonts"),
-        ("anim/spinner.json", b'{"v":"5.7","w":100,"h":100,"layers":[{"ty":4}]}', 200, None),
-        ("anim/spinner.json", b'{"v":"5.7","w":120,"h":100,"layers":[]}', 422, "canvas"),
-        ("anim/spinner.json", b'[1,2,3]', 422, "same structure"),
-        ("anim/spinner.json", b'{"w":100,"h":100,', 422, "valid JSON"),
-        ("anim/spinner.json", b'{"w":100,"h":100,"x":' + b"[" * 100 + b"]" * 100 + b"}", 422, "valid JSON"),
+        # JSON says how the console's apps start: never replaced.
+        ("anim/spinner.json", b'{"v":"5.7","w":100,"h":100,"layers":[{"ty":4}]}', 403, "protected"),
+        ("anim/dots.png", apng(fill=9), 200, None),
+        ("anim/dots.png", apng(frames=5), 200, None),
+        ("anim/dots.png", png(24, 16, (1, 2, 3)), 200, None),
+        ("anim/dots.png", apng(said=4), 422, "animation is damaged"),
+        ("anim/dots.png", apng(first=3), 422, "animation is damaged"),
+        ("anim/dots.png", apng(size=(24, 17)), 422, "animation is damaged"),
+        ("anim/dots.png", apng(cut=1), 422, "animation is damaged"),
+        ("anim/dots.png", apng(said=5000), 422, "too many frames"),
         ("icons/star.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="3"/></svg>', 200, None),
         ("icons/star.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', 422, "<script>"),
         ("icons/star.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><image href="http://evil/x.png"/></svg>', 422, "links to"),
-        ("video/loop.mp4", b"\x00\x00\x00\x18ftypmp42" + b"\1" * 40, 200, None),
+        ("video/loop.mp4", mp4(samples=9, size=64), 200, None),
+        ("video/loop.mp4", mp4(codec=b"avc3"), 200, None),
+        ("video/loop.mp4", mp4(codec=b"hvc1"), 422, "must be H.264"),
+        ("video/loop.mp4", mp4(codec=b"av01", settings=b""), 422, "H.264 or HEVC"),
+        ("video/loop.mp4", b"\x00\x00\x00\x18ftypmp42" + b"\1" * 40, 422, "cut short or damaged"),
+        ("video/loop.mp4", mp4()[:-1], 422, "cut short or damaged"),
+        ("video/loop.mp4", mp4(at=1 << 30), 422, "index is damaged"),       # its samples outside the file
+        ("video/loop.mp4", mp4(count=1 << 30), 422, "index is damaged"),    # more samples than its table holds
+        ("video/loop.mp4", mp4(stts=9), 422, "index is damaged"),           # tables that disagree
+        ("video/loop.mp4", mp4(settings=box(b"avcC", b"\1\x64\0\x1f\xff\xe1\xff\xff\x67")), 422, "index is damaged"),
+        ("video/loop.mp4", mp4(extra=box(b"stss", struct.pack(">3I", 0, 1, 77))), 422, "index is damaged"),
+        ("video/loop.mp4", mp4(tracks=2), 422, "one video track"),
+        ("video/loop.mp4", mp4(handler=b"soun"), 422, "one video track"),
+        ("video/loop.mp4", mp4() + box(b"moof"), 422, "in pieces"),
         ("video/loop.mp4", b"\x1a\x45\xdf\xa3" + b"\0" * 40, 422, "same format"),
     ]
     for rel, data, want, needle in cases:
@@ -2729,6 +2963,16 @@ def t_media_policy():
     assert "5 files checked" in s["result"], s["result"]
     assert open(f"{MEDIA}/fonts/ui.ttf", "rb").read() == font_fixture.font("tt", glyphs=130)
     assert open(f"{MEDIA}/bundle.js", "rb").read() == b"console.log(1)"
+
+    # A theme from before 2.18 may hold a JSON file: that file alone is left out, named in the log, and can be deleted.
+    write(f"{BASE}/themes/media/files{MEDIA}/anim/spinner.json", b'{"v":"5.7","w":100,"h":100,"layers":[]}')
+    stock = open(f"{MEDIA}/anim/spinner.json", "rb").read()
+    assert call("POST", "/api/apply", {"id": "media"})[0] == 200
+    s = wait_result("applied partly")
+    assert "5 files checked, 1 skipped" in s["result"], s["result"]
+    assert "anim/spinner.json" in str(call("GET", "/api/log")[1])
+    assert open(f"{MEDIA}/anim/spinner.json", "rb").read() == stock
+    assert call("DELETE", "/api/theme/file", {"id": "media", "path": f"{MEDIA}/anim/spinner.json"})[0] == 200
     assert S["plugin"].alive()
 
 
@@ -2971,8 +3215,7 @@ def t_settings_for_everyday():
         assert call("POST", "/api/settings", {"name": "progress", "on": "0"})[1]["progress"] is False
         assert open(f"{BASE}/settings").read() == "starts=1\ntips=0\nprogress=0\nupdates=1\n"
         at = len(open("/tmp/notifications.txt").read())
-        assert call("POST", "/api/apply", {"id": "night"})[0] == 200
-        wait_applied("night")
+        apply_and_wait("night")
         said = open("/tmp/notifications.txt").read()[at:]
         assert re.search(r"^Theme applied( partly)?: Night", said, re.M) and "rest mode" not in said and "applying" not in said, said
         # The notification as it starts, off: kept across the restart.
@@ -3986,7 +4229,7 @@ def t_icon_style_for_titles_installed_later():
     finally:
         game.kill()
         game.wait()
-    said = "ps5-theme: icon styled for Red \"Test\" \u2013 GB. Rest mode shows it."
+    said = "ps5-theme: icon styled for Red \"Test\" \u2013 GB.\nRest mode shows it."
     end = time.time() + 15
     notes = lambda: open("/tmp/notifications.txt").read()[notes_at:]
     while time.time() < end and said not in notes():   # said once it is applied again
@@ -4006,7 +4249,7 @@ def t_icon_style_for_titles_installed_later():
     assert all(n in ("NEWT00002", "Blue SFO Test", "NEWT00006", "NEWT00007") for l in installing for n in named(l)[1]), installing
     assert all(re.search(r"(is installing\. Its icon gets|are installing\. Their icons get) the theme's icon style 5 minutes after", l)
                for l in installing), installing
-    assert "ps5-theme: NEWT00005's icon can't be styled on the console. Open the theme in the manager to style it." in lines, lines
+    assert "ps5-theme: NEWT00005's icon can't be styled on the console.\nOpen the theme in the manager to style it." in notes(), lines
     assert not [l for l in lines if "applying 'Iconic'" in l or "%" in l or "rest mode to see" in l or l.startswith("Theme applied: Iconic")], lines
     code, info = call("GET", "/api/theme/icon-style", {"id": "iconic"})
     assert info["settle"] == 300 and {"NEWT00002", "NEWT00003", "NEWT00006", "NEWT00007"} <= set(info["waiting"]), info
@@ -4029,12 +4272,12 @@ def t_icon_style_for_titles_installed_later():
     end = time.time() + 10
     while time.time() < end and "Rest mode" not in notes():
         time.sleep(0.2)
-    assert notes().splitlines() == ["ps5-theme: icons styled for Red \"Test\" \u2013 GB and Blue SFO Test. Rest mode shows them."], notes()
+    assert notes().splitlines() == ["ps5-theme: icons styled for Red \"Test\" \u2013 GB and Blue SFO Test.", "Rest mode shows them."], notes()
     assert "theme iconic: applied again for 2 icon(s) the manager styled" in open(LOG).read()
     # An apply you ask for says each step as usual.
     notes_at = len(open("/tmp/notifications.txt").read())
     apply_and_wait("iconic")
-    assert "ps5-theme: applying 'Iconic'..." in notes() and "Theme applied: Iconic." in notes(), notes()
+    assert "ps5-theme: applying 'Iconic'..." in notes() and "Theme applied: Iconic" in notes(), notes()
     assert status()["titles"] == stamp   # nothing came or went, and the styler did nothing new
 
     # A styling run in the manager is said on the console: as it starts, as it goes (not more often than every
@@ -4124,6 +4367,12 @@ def t_icon_style_for_titles_installed_later():
     install("NEWT00001", (200, 30, 30), named=json.dumps({"titleId": "NEWT00001", "localizedParameters": {
         "defaultLanguage": "en-GB", "en-US": {"titleName": "Red Test"}, "en-GB": {"titleName": "Red \"Test\" \u2013 GB"}}}).encode())
     install("NEWT00004", (90, 90, 90))
+    # Your picture above isn't saved yet: nothing goes on by itself until it is.
+    assert unsaved()
+    n = len(applies())
+    time.sleep(6)
+    assert len(applies()) == n and "back for" not in open("/tmp/notifications.txt").read()[notes:], applies()[-3:]
+    assert call("POST", "/api/theme/save", {"id": "iconic"})[0] == 200
     end = time.time() + 40   # both, in one look or two (the plugin may see one installed before the other)
     said = lambda: open("/tmp/notifications.txt").read()[notes:]
     while time.time() < end and not ('Red "Test"' in said() and "NEWT00004" in said()):
@@ -4193,6 +4442,201 @@ def t_themes_of_many_folders():
         assert call("POST", "/api/apply", {"id": before})[0] == 200
         wait_applied("" if before == "none" else before)
         call("DELETE", "/api/themes", {"id": "many"})
+
+
+def t_game_background():
+    """One background for every game and app: one texture per size kept with the theme, checked against a game's own,
+    and put behind each installed title as the theme is applied, in the file the console reads (the installation's,
+    else the metadata's), with that file's own header. A theme with nothing else applies; one you chose by hand stays;
+    a title still installing, and one of a size the theme has no texture for, keep their own and the result says how
+    many; one installed later gets it by itself, with no icon style. Another picture shows at the next apply (the
+    folders made ready before aren't reused), switching it off puts every game's own back, Discard undoes either, and
+    more games than the folder limit leaves some out, never refuses the theme."""
+    URL, old = "/api/theme/game-background", time.time() - 7200
+    texture = lambda w, h, n, flags=0x81007: dds_bc7(w, h, fill=bytes([0x40, n] * 8) * (w * h // 16), flags=flags)
+    def like(data, own):   # the same picture, headed as `own` is
+        return own[:148] + data[148:]
+    def install(tid, meta, app=None, when=old):
+        stage = f"/user/.install-{tid}"
+        for folder, pic in ((f"{stage}/appmeta", meta), (f"{stage}/app/sce_sys", app)):
+            write(f"{folder}/icon0.png", png(64, 64, (90, 90, 90)))
+            write(f"{folder}/param.json", b'{"titleId":"' + tid.encode() + b'"}')
+            if pic:
+                write(f"{folder}/pic0.dds", pic)
+        for d in (f"{stage}/appmeta", f"{stage}/app/sce_sys", f"{stage}/app"):
+            for n in os.listdir(d) + [""]:
+                os.utime(os.path.join(d, n) if n else d, (when, when))
+        os.rename(f"{stage}/appmeta", f"/user/appmeta/{tid}")
+        os.rename(f"{stage}/app", f"/user/app/{tid}")
+        os.rmdir(stage)
+        for d in (f"/user/appmeta/{tid}", f"/user/app/{tid}"):
+            os.utime(d, (when, when))
+    small, other = texture(64, 32, 1), bytearray(texture(64, 32, 2, flags=0xa1007))
+    other[144] = 1            # the DX10 part's word on alpha, which differs between the console's games
+    other, large, odd = bytes(other), texture(128, 64, 3), texture(32, 32, 4)
+    where = {"GBGA00001": "/user/app/GBGA00001/sce_sys", "GBGB00002": "/user/appmeta/GBGB00002", "GBGC00003": "/user/appmeta/GBGC00003",
+             "GBGD00004": "/user/appmeta/GBGD00004", "GBGE00005": "/user/appmeta/GBGE00005", "GBGF00006": "/user/appmeta/GBGF00006",
+             "GBGG00007": "/user/appmeta/GBGG00007"}
+    install("GBGA00001", small, small)
+    install("GBGB00002", other)
+    install("GBGC00003", large)
+    install("GBGD00004", odd)
+    install("GBGE00005", small, when=time.time())
+    before = status()["applied"] or "none"
+    put = lambda path, data: call("PUT", URL, {"id": "onebg", "path": path, "crc": f"{zlib.crc32(data):08x}"}, data)
+    pic = lambda tid: f"{where[tid]}/pic0.dds"
+    view = "/mnt/sandbox/NPXS40087_000"
+    shown = lambda tid: open(f"{view}{pic(tid)}", "rb").read()
+    theme = lambda: [t for t in status()["themes"] if t["id"] == "onebg"][0]
+    shellui, many = None, [f"GBGM{n:05d}" for n in range(1, 262)]
+    try:
+        assert call("POST", "/api/themes", {"id": "onebg", "name": "One"})[0] == 200
+        assert call("GET", URL, {"id": "onebg"}) == (200, {"sizes": [], "picture": False})
+        assert call("GET", URL, {"id": "nope"})[0] == 404 and call("DELETE", URL, {"id": "nope"})[0] == 404
+        mine, big, second = texture(64, 32, 50), texture(128, 64, 51), texture(64, 32, 60)
+        for path, data, want in ((f"{HOME}/bg.png", mine, 403), ("/user/appmeta/GBGA00001/icon0.png", mine, 403),
+                                 ("/user/app/GBGA00001/pic0.dds", mine, 403), ("/user/appmeta/../appmeta/GBGA00001/pic0.dds", mine, 403),
+                                 ("/user/appmeta/GBGZ00009/pic0.dds", mine, 403), (pic("GBGA00001"), big, 422),
+                                 (pic("GBGA00001"), like(mine, other), 422), (pic("GBGA00001"), mine[:148] + bytes(len(mine) - 148), 422)):
+            assert put(path, data)[0] == want, (path, want, put(path, data))
+        assert call("GET", URL, {"id": "onebg"})[1]["sizes"] == [] and not theme()["files"]
+        assert put(pic("GBGA00001"), mine)[0] == 200 and put(pic("GBGC00003"), big)[0] == 200
+        assert sorted(call("GET", URL, {"id": "onebg"})[1]["sizes"]) == [len(mine), len(big)]
+        assert theme()["unsaved"] and theme()["files"] == 2
+        assert call("POST", "/api/theme/save", {"id": "onebg"})[0] == 200
+        if EMULATED:      # no ShellUI here: nothing of a game's is shown
+            return
+
+        os.makedirs(f"{view}/user", exist_ok=True)
+        subprocess.run(["mount", "--bind", "/user", f"{view}/user"], check=True)
+        shellui = start_shellui()
+        apply_and_wait("onebg")            # nothing else in the theme
+        assert shown("GBGA00001") == mine and shown("GBGB00002") == like(mine, other) and shown("GBGC00003") == big
+        assert open(f"{view}/user/appmeta/GBGA00001/pic0.dds", "rb").read() == small   # (not the one the console reads)
+        assert shown("GBGD00004") == odd and shown("GBGE00005") == small
+        for tid, own in (("GBGA00001", small), ("GBGB00002", other), ("GBGC00003", large)):
+            assert open(pic(tid), "rb").read() == own, tid                             # the real folders as they were
+        s = status()
+        assert "partly" not in s["result"] and " 1 game keeps the console's own background until you open" in s["result"], s["result"]
+        assert not os.path.exists(f"{BASE}/themes/onebg/files/user")                   # nothing a game in the theme
+
+        # One you chose by hand stays yours; the rest get another picture at the next apply.
+        hand = texture(128, 64, 77)
+        assert put_file("onebg", pic("GBGC00003"), hand)[0] == 200
+        assert put(pic("GBGA00001"), second)[0] == 200
+        n = len(applies())
+        r = call("POST", "/api/theme/save", {"id": "onebg"})[1]
+        assert r["reapplied"], r           # the console showed other files
+        end = time.time() + 30
+        while len(applies()) == n and time.time() < end:
+            time.sleep(0.2)
+        wait_applied("onebg")
+        assert shown("GBGA00001") == second and shown("GBGB00002") == like(second, other) and shown("GBGC00003") == hand
+
+        # Installed later: by itself, once, and said by name; without an icon style.
+        n, notes = len(applies()), len(open("/tmp/notifications.txt").read())
+        install("GBGF00006", other)
+        end = time.time() + 30
+        while len(applies()) == n and time.time() < end:
+            time.sleep(0.2)
+        wait_applied("onebg")
+        assert shown("GBGF00006") == like(second, other), log_text()[-1500:]
+        assert "ps5-theme: GBGF00006 gets the theme's background too." in open("/tmp/notifications.txt").read()[notes:]
+        time.sleep(3)                      # (three more looks)
+        assert len(applies()) == n + 1, applies()[-3:]
+
+        # Switched on but not saved: nothing goes on by itself. Save applies it, once, and calls no game a new one.
+        def once_more(n):
+            end = time.time() + 30
+            while len(applies()) == n and time.time() < end:
+                time.sleep(0.2)
+            wait_applied("onebg")
+        n = len(applies())
+        assert call("DELETE", URL, {"id": "onebg"})[0] == 200
+        assert call("POST", "/api/theme/save", {"id": "onebg"})[1]["reapplied"]
+        once_more(n)
+        assert shown("GBGA00001") == small
+        n, notes = len(applies()), len(open("/tmp/notifications.txt").read())
+        assert put(pic("GBGA00001"), second)[0] == 200 and put(pic("GBGC00003"), big)[0] == 200
+        time.sleep(4)                      # (four looks)
+        assert theme()["unsaved"] and len(applies()) == n and shown("GBGA00001") == small, applies()[-3:]
+        assert call("POST", "/api/theme/save", {"id": "onebg"})[1]["reapplied"]
+        once_more(n)
+        time.sleep(3)
+        assert len(applies()) == n + 1 and shown("GBGA00001") == second, applies()[-3:]
+        assert "background too" not in open("/tmp/notifications.txt").read()[notes:]
+
+        # A game installed while there are unsaved changes waits for them, and then gets the saved background.
+        assert put(pic("GBGA00001"), mine)[0] == 200
+        n = len(applies())
+        install("GBGG00007", other)
+        time.sleep(4)
+        assert len(applies()) == n and shown("GBGG00007") == other, applies()[-3:]
+        assert call("POST", "/api/theme/discard", {"id": "onebg"})[0] == 200
+        once_more(n)
+        end = time.time() + 30
+        while shown("GBGG00007") == other and time.time() < end:
+            time.sleep(0.2)
+        assert shown("GBGG00007") == like(second, other) and shown("GBGA00001") == second, log_text()[-1500:]
+
+        # Off, then Discard: on again as it was.
+        assert call("DELETE", URL, {"id": "onebg"})[0] == 200
+        assert call("GET", URL, {"id": "onebg"})[1]["sizes"] == [] and theme()["unsaved"]
+        assert call("POST", "/api/theme/discard", {"id": "onebg"})[0] == 200
+        assert sorted(call("GET", URL, {"id": "onebg"})[1]["sizes"]) == [len(mine), len(big)]
+        wait_applied("onebg")
+
+        # More games than a theme can change folders for: as many as fit, and the theme still applies.
+        # (Installed while no theme is applied, or the plugin applies this one by itself partway through them.)
+        assert call("POST", "/api/apply", {"id": "none"})[0] == 200
+        wait_applied("")
+        for tid in many:
+            install(tid, small)
+            where[tid] = f"/user/appmeta/{tid}"
+        apply_and_wait("onebg")
+        s = status()
+        assert s["applied"] == "onebg" and "a theme can change 256 folders at most" in s["result"], s["result"]
+        got = sum(shown(tid) == second for tid in many)
+        assert 240 <= got < len(many), got
+        assert call("POST", "/api/apply", {"id": "none"})[0] == 200
+        wait_applied("")
+        for tid in many:
+            shutil.rmtree(f"/user/appmeta/{tid}"), shutil.rmtree(f"/user/app/{tid}")
+        apply_and_wait("onebg")
+        assert shown("GBGA00001") == second
+
+        assert call("DELETE", URL, {"id": "onebg"})[0] == 200
+        assert call("POST", "/api/theme/save", {"id": "onebg"})[1]["reapplied"]
+        end = time.time() + 30
+        while shown("GBGA00001") != small and time.time() < end:
+            time.sleep(0.2)
+        wait_applied("onebg")
+        assert shown("GBGA00001") == small and shown("GBGB00002") == other and shown("GBGC00003") == hand
+
+        # On once more, and a copy that carries on with what is shown asks for nothing. (Last: a copy started while
+        # the home screen runs puts no game's picture into it.)
+        assert put(pic("GBGA00001"), mine)[0] == 200
+        apply_and_wait("onebg")
+        assert shown("GBGA00001") == mine and shown("GBGF00006") == like(mine, other)
+        S["plugin"].kill()
+        n = len(applies())
+        S["plugin"] = Plugin()
+        wait_applied("onebg")
+        time.sleep(3)
+        assert len(applies()) == n and shown("GBGA00001") == mine, log_text()[-1500:]
+    finally:
+        if shellui:
+            shellui.kill()
+            shellui.wait()
+        assert call("POST", "/api/apply", {"id": before})[0] == 200
+        wait_applied("" if before == "none" else before)
+        if shellui:
+            subprocess.run(["umount", "-l", f"{view}/user"])
+        clear_sandboxes()
+        for tid in list(where) + many:
+            shutil.rmtree(f"/user/appmeta/{tid}", ignore_errors=True)
+            shutil.rmtree(f"/user/app/{tid}", ignore_errors=True)
+        call("DELETE", "/api/themes", {"id": "onebg"})
 
 
 def t_writes_from_many_threads_stay_whole():
@@ -4668,7 +5112,7 @@ def t_save_and_discard():
     assert night()["unsaved"] is True
     assert open(f"{snap}/files{HOME}/bg.png", "rb").read() == bg, "the snapshot changed with the theme"
     assert os.stat(f"{snap}/files{HOME}/icon@2x.png").st_ino == os.stat(f"{theme}/files{HOME}/icon@2x.png").st_ino
-    assert call("DELETE", "/api/theme/file", {"id": "night", "path": f"{HOME}/strings.json"})[0] == 200
+    assert call("DELETE", "/api/theme/file", {"id": "night", "path": f"{HOME}/label.png"})[0] == 200
     assert call("POST", "/api/theme/settings", {"id": "night", "name": "Changed"})[0] == 200
 
     code, r = call("POST", "/api/theme/discard", {"id": "night"})
@@ -4871,6 +5315,55 @@ def png_rebuilt(data, idat=None, extra=b""):
     return out
 
 
+MOVING_JS = """
+const fs = require("fs"), zlib = require("zlib");
+const lib = (...n) => n.map(x => fs.readFileSync(require("path").join(process.argv[2], x + ".js"), "utf8")).join("\\n");
+const R = new Function(lib("rco", "apng") + ";return { rcoParse, rcoPictures, rcoRebuild, rcoData, pngFormat, pngFrames, framePng, encodeMoving, frameAt };")();
+const ok = (c, m) => { if (!c) throw new Error(m); };
+(async () => {
+  const r = R.rcoParse(new Uint8Array(fs.readFileSync(process.argv[3])));
+  const file = R.rcoPictures(r).find(p => p.id === "iconid_animation_download").files[0], stock = R.rcoData(r, file);
+  const f = R.pngFormat(stock), frames = R.pngFrames(stock);
+  ok(frames.length === 4 && frames[1].w === 10 && frames[1].h === 8 && Math.round(frames[1].ms) === 33, "the console's frames");
+  const mine = frames.map((_, k) => new Uint8Array(4 * f.w * f.h).fill(40 * k + 9));
+  for (const deflate of [async d => new Uint8Array(zlib.deflateSync(d)), null]) {
+    const out = await R.encodeMoving(mine, f, deflate), back = R.pngFrames(out);
+    ok(back.length === 4 && back.every((x, k) => x.w === f.w && x.h === f.h && !x.x && !x.y && x.ms === frames[k].ms), "each frame whole, as long as before");
+    back.forEach((x, k) => {
+      const one = R.pngFormat(R.framePng(out, x)), raw = zlib.inflateSync(Buffer.concat(x.data.map(Buffer.from)));
+      ok(one.w === f.w && raw.length === f.h * (4 * f.w + 1) && raw[1] === 40 * k + 9 && raw[raw.length - 1] === 40 * k + 9, "frame " + k);
+    });
+    fs.writeFileSync(process.argv[4] + (deflate ? "" : ".stored"), R.rcoRebuild(r, new Map([[file.el + "\\t" + file.attr, out]])));
+  }
+  ok([0, 0.1, 0.3, 0.99].map(p => R.frameAt([100, 200, 700], p)).join() === "0,1,2,2", "which frame shows when");
+  ok(R.pngFrames(new Uint8Array([1, 2, 3])) === null && R.pngFrames(stock.subarray(0, 90)) === null, "a damaged one");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def t_moving_icons():
+    """The interface's moving icons: every frame may be your picture, the whole icon each time, with the console's
+    number of frames, their times and its looping kept. The page makes such files; any other change is refused."""
+    assert call("POST", "/api/themes", {"id": "moves", "name": "Moves"})[0] == 200
+    write("/tmp/moving.js", MOVING_JS.encode())
+    out = subprocess.run(["node", "/tmp/moving.js", WEB_LIB, UI_RCO, "/tmp/moving.rco"], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    for path in ("/tmp/moving.rco", "/tmp/moving.rco.stored"):
+        code, r = put_file("moves", UI_RCO, open(path, "rb").read())
+        assert code == 200, r
+    rco, icon = Rco(open(UI_RCO, "rb").read()), ("iconid_animation_download", "src")
+    with_icon = lambda data: rco.replaced({icon: data})
+    assert put_file("moves", UI_RCO, with_icon(apng(frames=4, size=(10, 8), fill=5)))[0] == 200    # where the console's are
+    for data, needle in [
+        (apng(frames=4, size=(10, 9)), "timing or frames differ"), (apng(frames=4, time=2), "timing or frames differ"),
+        (apng(frames=3), "chunks differ"), (apng(frames=5), "chunks differ"), (apng(frames=4, cut=1), "animation is damaged"),
+        (apng(frames=4, first=2), "animation is damaged"), (png(24, 16, (1, 2, 3)), "differ"), (apng(frames=4)[:-20], "not a complete PNG"),
+    ]:
+        code, r = put_file("moves", UI_RCO, with_icon(data))
+        assert code == 422 and needle in r["error"] and "iconid_animation_download" in r["error"], (needle, code, r)
+    assert call("DELETE", "/api/themes", {"id": "moves"})[0] == 200
+
+
 def t_interface_pictures():
     """ShellUI's resource files: a theme may swap pictures in the console's own
     file, each matching the console's picture in everything but its pixels;
@@ -5050,7 +5543,7 @@ def t_interface_pictures():
         out = subprocess.run(["node", "/tmp/rco.js", WEB_LIB, UI_RCO, "/tmp/numbered.rco", mode], capture_output=True, text=True)
         assert out.returncode == 0, out.stderr
         info = json.loads(out.stdout)
-        assert info["pictures"] == 6 and info["numbered"] == 8, info
+        assert info["pictures"] == 7 and info["numbered"] == 9, info
         assert info["kinds"]["iconid_texture_app_fallback"] == "png" and info["kinds"]["iconid_home"] == "svg", info
         numbered = open("/tmp/numbered.rco", "rb").read()
         new = {(f[1], f[3]): Rco(numbered).data(f[5], f[6]) for f in Rco(numbered).files()}
@@ -5058,6 +5551,10 @@ def t_interface_pictures():
             if key[0] in ("default", "en-US", "snd_focus_move", "snd_focus_move_vibration", "snd_2_focus_move", "color_default",
                           "color_ps2", "shape_default"):
                 assert data == old[key], key
+            elif key[0] == "iconid_animation_download":          # the number on every frame (uncompressed: the first)
+                assert [c[0] for c in png_chunks(data)] == [c[0] for c in png_chunks(old[key])], key
+                later, before = ([c[1] for c in png_chunks(d) if c[0] == b"fdAT"] for d in (data, old[key]))
+                assert later == before if mode == "stored" else len({d[4:] for d in later}) == 1 and later != before, key
             elif old[key].startswith(b"\x89PNG"):
                 assert data != old[key], key
                 assert [c for c in png_chunks(data) if c[0] != b"IDAT"] == [c for c in png_chunks(old[key]) if c[0] != b"IDAT"], key
@@ -5102,8 +5599,9 @@ def t_interface_pictures():
                          capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     info = json.loads(out.stdout)
-    assert info["svg"].startswith(SVG_ICON.split(b">")[0].decode() + '><image x="0" y="0" width="64" height="64"'), info["svg"]
-    assert 'href="data:image/png;base64,' in info["svg"], info["svg"]
+    # (a plain href is a black box on the console: xlink:href, its namespace on the <image> where the opening has none)
+    assert info["svg"].startswith(SVG_ICON.split(b">")[0].decode() + '><image xmlns:xlink="http://www.w3.org/1999/xlink" x="0" y="0" width="64" height="64"'), info["svg"]
+    assert ' xlink:href="data:image/png;base64,' in info["svg"], info["svg"]
     assert info["titles"] == ["NPXS40037", "NPXS40037", "NPXS40053", "NPXS40075", ""], info["titles"]
     assert put_file("ui", UI_RCO, open("/tmp/mine.rco", "rb").read())[0] == 200
     tile = open("/tmp/tile.png", "rb").read()
@@ -5221,7 +5719,7 @@ def t_title_pictures():
             assert crc_file(f"{shell}/user/appmeta/PPSA01234/icon0.dds") == zlib.crc32(my_tex)
             assert "put the console in rest mode and wake it" in result, result
             notes = open("/tmp/notifications.txt").read()
-            assert "Put the console in rest mode to see its new game and app icons" in notes
+            assert re.search(r"^Theme applied: .+: Put the console in rest mode to see its new game and app icons", notes, re.M), notes[-600:]
         in_shell = [l for l in recorded_mounts() if l.startswith(shell + "/user")]
         assert bool(in_shell) == (not EMULATED), recorded_mounts()
         assert not mounts_on("/user/app/PPSA01234")
@@ -5298,6 +5796,20 @@ def t_fonts():
         (font_fixture.font(missing="A"), "no 'A'"), (font_fixture.font(missing=" "), "no space"),
         (font_fixture.font(glyphs=90), "no 'y'"), (font_fixture.font(nhm=0), "horizontal metrics"),
         (font_fixture.font(hmtx_cut=40), "metrics table is cut short"), (font_fixture.font("tt", loca_cut=10), "glyph index table is cut short"),
+        (font_fixture.font("tt", outlines=[font_fixture.composite(0)]), "outlines are damaged"),                  # made of itself
+        (font_fixture.font("tt", outlines=[font_fixture.composite(1), font_fixture.composite(0)]), "outlines are damaged"),
+        (font_fixture.font("tt", outlines=[font_fixture.composite(999)]), "outlines are damaged"),                # of one it hasn't got
+        (font_fixture.font("tt", outlines=[font_fixture.simple_glyph(200)] + [font_fixture.composite(*[i] * 40) for i in range(4)]),
+         "outlines are damaged"),                                                                                 # 200 x 40 x 40 x ... points
+        (font_fixture.font("tt", outlines=[font_fixture.composite(i + 1) for i in range(20)]), "outlines are damaged"),   # too deep
+        (font_fixture.font("tt", outlines=[font_fixture.simple_glyph(ends=[900])]), "outlines are damaged"),      # points it hasn't got
+        (font_fixture.font("tt", outlines=[font_fixture.simple_glyph(instructions=500)]), "outlines are damaged"),
+        (font_fixture.font("tt", outlines=[font_fixture.simple_glyph(3, flags=b"\x3f\xff\x37")]), "outlines are damaged"),  # a run past the end
+        (font_fixture.font(outlines=font_fixture.cff(100, charstrings=99)), "CFF outline table is damaged"),
+        (font_fixture.font(outlines=font_fixture.cff(100, edit=lambda b, w: bytes(b[:w["chars"] + 60]))), "CFF outline table is damaged"),
+        (font_fixture.font(outlines=font_fixture.cff(100, edit=lambda b, w: bytes(b[:w["private"] + 2]))), "CFF outline table is damaged"),
+        (font_fixture.font(outlines=font_fixture.cff(100, cid=True, edit=lambda b, w: bytes(b[:w["select"] + 5]) + b"\x09" + bytes(b[w["select"] + 6:]))),
+         "CFF outline table is damaged"),                                                                         # a glyph of a font it hasn't got
         (font_fixture.font(cmap_format=12, missing="e"), "no 'e'"), (font_fixture.font(platform=(1, 0)), "no Unicode character map"),
     ]
     for data, needle in refused:
@@ -5306,6 +5818,10 @@ def t_fonts():
     # Accepted: the same flavor, the other flavor (the console reads both), and a format 12 map.
     mine_bold = font_fixture.font("tt", glyphs=210, cmap_format=12)
     assert put_file("fonts", f"{FONTS}/SST-Roman.otf", good)[0] == 200
+    f = font_fixture
+    for data in (f.font(outlines=f.cff(100, cid=True)), f.font("tt", outlines=[f.simple_glyph(9), f.composite(0, 0), f.composite(1)])):
+        code, r = put_file("fonts", f"{FONTS}/SST-Bold.otf", data)
+        assert code == 200, r
     assert put_file("fonts", f"{FONTS}/SST-Bold.otf", mine_bold)[0] == 200
     assert put_file("fonts", f"{HOME}/bg.png", S["bg"])[0] == 200            # and something else
 
@@ -5516,8 +6032,8 @@ const crcTable = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0;
 const File = globalThis.File || require("buffer").File;  /* (node 18 has it in buffer only) */
 const crc32 = b => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 const code = ["lib/checksum.js", "library/zip.js"].map(f => fs.readFileSync(path.join(web, f), "utf8")).join("\n");
-const { sha256Hex, exportChecksums, checkExport, readZip, makeZip, CHECKSUMS } =
-  new Function("crc32", "File", code + ";return { sha256Hex, exportChecksums, checkExport, readZip, makeZip, CHECKSUMS };")(
+const { sha256Hex, checksumList, listDigest, exportSignature, exportChecksums, checkExport, readZip, makeZip, CHECKSUMS } =
+  new Function("crc32", "File", code + ";return { sha256Hex, checksumList, listDigest, exportSignature, exportChecksums, checkExport, readZip, makeZip, CHECKSUMS };")(
     crc32, File);
 const ok = (cond, what) => { if (!cond) throw new Error(what); };
 const enc = s => new TextEncoder().encode(s);
@@ -5537,7 +6053,7 @@ const ms = Date.now() - t0;
   const files = [{ path: "theme.ini", data: enc("name=Night\n") }, { path: "files/system_ex/vsh_asset/bg_x.dds", data: crypto.randomBytes(5000) },
                  { path: "music.wav", data: crypto.randomBytes(70000) }];
   const zipOf = list => readZip(new File([makeZip(list)], "t.zip"));
-  const sums = { path: CHECKSUMS, data: exportChecksums(files) };
+  const sums = { path: CHECKSUMS, data: exportChecksums(checksumList(files)) };
   ok(await checkExport(await zipOf([...files, sums])) === "checked", "export as made");
   ok(await checkExport(await zipOf(files)) === "none", "export without checksums");
   const refused = async (list, why) => {
@@ -5553,6 +6069,24 @@ const ms = Date.now() - t0;
   /* a theme inside a folder of the zip */
   const nested = [...files, sums].map(f => ({ ...f, path: "Night/" + f.path }));
   ok(await checkExport(await zipOf(nested), "Night/") === "checked", "theme in a folder");
+  /* one path twice, or a second list: whichever copy an import would take, a changed one refuses the theme */
+  const other = { path: files[1].path, data: enc("another") };
+  for (const twice of [[...files, other, sums], [files[0], other, ...files.slice(1), sums], [...files, sums, { path: CHECKSUMS, data: enc("{}") }],
+                       [{ path: CHECKSUMS, data: enc("{}") }, ...files, sums]]) {
+    let threw = false;
+    try { await checkExport(await zipOf(twice)); } catch (e) { threw = true; }
+    ok(threw, "a path twice");
+  }
+  /* signed: in the list itself, over every file whatever their order; an unsigned one has none */
+  const list = checksumList(files), signature = { name: "Ann", key: "04ab", sig: "cd" };
+  const signed = await zipOf([...files, { path: CHECKSUMS, data: exportChecksums(list, signature) }]);
+  ok(await checkExport(signed) === "checked", "signed export");
+  const found = await exportSignature(signed);
+  ok(found.name === "Ann" && found.key === "04ab" && found.sig === "cd" && found.digest === listDigest(list), "signature read");
+  ok(found.digest === listDigest(checksumList([files[2], files[0], files[1]])), "digest whatever the order");
+  ok(found.digest !== listDigest(checksumList([...files, { path: "x", data: enc("x") }])), "digest of another list");
+  ok(await exportSignature(await zipOf([...files, sums])) === null, "unsigned export");
+  ok((await exportSignature(await zipOf([...files, { path: CHECKSUMS, data: exportChecksums(list, 7) }]))).key === "undefined", "damaged signature");
   console.log(`checksums ok (50 MB in ${ms} ms)`);
 })().catch(e => { console.error(e); process.exit(1); });
 """
@@ -6617,6 +7151,179 @@ def t_overlays_come_out_newest_view_first():
         call("DELETE", "/api/themes", {"id": "order"})
 
 
+def t_crash_leaves_the_theme_off():
+    """The console going down by itself (a crash, the power cut) with a theme on: the next start leaves the theme off,
+    says so, keeps the log up to then as a report nothing changes, and offers the theme back; choosing it, or None,
+    settles it. Never for a restart or turning off, which the system warns of, nor for the plugin alone being ended
+    (our overlays are still up), a stop on request, or a console whose warning was never seen. A rest that woke, or was
+    called off, is over: a crash after it counts. An apply cut short counts by itself."""
+    if EMULATED:
+        print("      (skipped: needs real mounts)", flush=True)
+        return
+    note = lambda: open(f"{BASE}/session").read().split()
+    flag, shell = ENV["PS5THEME_TEST_SHELL_CLOSING"], None
+
+    def until(ok, why, secs=5):
+        end = time.time() + secs
+        while not ok():
+            assert time.time() < end, (why, note(), log_text()[-1500:])
+            time.sleep(0.02)
+
+    def restart(clean, env=None):
+        reboot_console(clean)
+        S["plugin"] = Plugin(env=env)
+
+    def reports():
+        return {f: open(f"{BASE}/logs/{f}").read() for f in os.listdir(f"{BASE}/logs") if re.fullmatch(r"crash-\d+\.txt", f)}
+
+    def left_off(why):
+        s = wait_applied("")
+        assert s["active"] == "none" and s["held"] == {"id": "night", "why": why} and s["result"] == why, s
+        assert not mounts_on(HOME) and crc_file(f"{HOME}/bg.png") == S["stock_bg"]
+        assert open("/tmp/notifications.txt").read().count(why) >= 1
+
+    title = next(t["name"] for t in status()["themes"] if t["id"] == "night")   # (an earlier test may have renamed it)
+    crashed = f"{title} was left off because the PS5 didn't shut down normally last time."
+    try:
+        S["plugin"].kill()                                  # a console whose warning was never seen, whatever ran before
+        os.remove(f"{BASE}/session")
+        S["plugin"] = Plugin()
+        apply_and_wait("night")
+        assert note() == ["running", "unknown"], note()     # never warned: a crash can't be told from a restart
+        restart(clean=False)
+        assert wait_applied("night")["held"] is None
+
+        shell = start_shellui()                             # a rest called off: the warning is known from now on
+        write(flag, b"")
+        until(lambda: note() == ["closing", "warned"], "the warning was not noted")
+        os.remove(flag)
+        until(lambda: note() == ["running", "warned"], "a rest called off stayed noted")
+
+        S["plugin"].kill()                                  # only the plugin was ended: carried on with
+        S["plugin"] = Plugin()
+        assert wait_applied("night")["held"] is None
+
+        had = reports()
+        restart(clean=False)                                # the console went down
+        left_off(crashed)
+        new = {k: v for k, v in reports().items() if k not in had}
+        assert len(new) == 1 and all(reports()[k] == v for k, v in had.items()), (list(had), list(new))
+        (name, text), = new.items()
+        assert text.startswith(crashed) and "overlay(s)" in text, text[:600]
+        mine = f"starting, pid {S['plugin'].proc.pid},"
+        assert mine in log_text() and mine not in text, "the report goes on into the start that wrote it"
+        assert call("GET", "/api/crash", {"name": name})[1].decode() == text
+
+        restart(clean=False)                                # and again, with none on: still offered, no second report
+        s = wait_applied("")
+        assert s["held"] and len(reports()) == len(had) + 1 and reports()[name] == text, s
+        apply_and_wait("night")                             # put back
+        assert status()["held"] is None and not os.path.exists(f"{BASE}/held")
+
+        restart(clean=True)                                 # a restart, or turned off
+        assert wait_applied("night")["held"] is None
+
+        shell.kill(); shell.wait()                          # a rest it woke from, then a crash
+        shell = start_shellui()
+        write(flag, b"")
+        until(lambda: note() == ["closing", "warned"], "the warning was not noted")
+        os.remove(flag)
+        shell.kill(); shell.wait()
+        shell = start_shellui()
+        until(lambda: note() == ["running", "warned"], "a new home screen left the note at closing")
+        restart(clean=False)
+        left_off(crashed)
+        assert call("POST", "/api/apply", {"id": "none"})[0] == 200     # "Keep it off"
+        assert status()["held"] is None
+        restart(clean=False)
+        assert wait_applied("")["held"] is None
+
+        apply_and_wait("night")                             # stopped on request, then the console restarted
+        os.kill(S["plugin"].proc.pid, signal.SIGUSR2)
+        S["plugin"].proc.wait(10)
+        assert note() == ["stopped", "warned"], note()
+        reboot = recorded_mounts()
+        for on in reversed(reboot):
+            subprocess.run(["umount", on], stderr=subprocess.DEVNULL)
+        S["plugin"] = Plugin()
+        assert wait_applied("night")["held"] is None
+
+        reboot_console()                                    # went down in the middle of an apply
+        write(f"{BASE}/session", b"applying unknown\n")
+        S["plugin"] = Plugin()
+        left_off(f"{title} was left off because applying it was cut short last time.")
+
+        apply_and_wait("night")                             # a damaged note tells nothing; a deleted theme isn't offered
+        reboot_console()
+        write(f"{BASE}/session", b"\0" * 16)
+        S["plugin"] = Plugin()
+        assert wait_applied("night")["held"] is None
+        write(f"{BASE}/held", b"gone\nGone was left off.\n")
+        assert status()["held"] is None
+        os.remove(f"{BASE}/held")
+    finally:
+        if os.path.exists(flag):
+            os.remove(flag)
+        if shell:
+            shell.kill()
+            shell.wait()
+        clear_sandboxes()
+
+
+def t_home_screen_crashes_now_and_then():
+    """The home screen closing with no warning from the system, too slowly for the crash loop count: the third within a
+    day takes the theme down, two or three rests (the system warns) never. Not on a console whose warning was never
+    seen: there every rest would count."""
+    if EMULATED:
+        print("      (skipped: needs real mounts)", flush=True)
+        return
+    flag, shell = ENV["PS5THEME_TEST_SHELL_CLOSING"], None
+    apply_and_wait("night")
+    S["plugin"].term()
+    S["plugin"] = Plugin(env={"PS5THEME_TEST_CRASH_WINDOWS": "60,600,0,1"})   # (each counts as up for long: not a crash loop)
+    try:
+        wait_applied("night")
+
+        def closes(warned):
+            nonlocal shell
+            system_view(next_shellui_box())
+            shell = start_shellui()
+            if warned:
+                write(flag, b"")
+                time.sleep(0.3)
+            close_shellui(shell)
+            if warned:
+                os.remove(flag)
+            shell = None
+            time.sleep(0.5)
+        for _ in range(3):
+            closes(False)
+        assert status()["applied"] == "night", "counted where the warning was never seen"
+        for _ in range(4):
+            closes(True)
+        for _ in range(2):
+            closes(False)
+        assert call("POST", "/api/apply", {"id": "none"})[0] == 200     # another choice starts the count again
+        wait_applied("")
+        apply_and_wait("night")
+        for _ in range(2):
+            closes(False)
+        assert status()["applied"] == "night", status()
+        closes(True)                                        # (a rest between them changes nothing)
+        closes(False)
+        s = wait_applied("")
+        assert s["result"] == "Night was taken down: the home screen crashed 3 times within a day with it applied.", s
+        assert s["active"] == "none" and not mounts_on(HOME)
+    finally:
+        if os.path.exists(flag):
+            os.remove(flag)
+        if shell:
+            shell.kill()
+            shell.wait()
+        clear_sandboxes()
+        apply_and_wait("night")
+
+
 def t_shellui_guard_holds_up():
     """The thread that takes our overlays out of ShellUI's sandbox when it exits, where things go wrong: when the
     console won't report the process's exit as an event, it neither spins (it once asked again at once, for good)
@@ -6999,6 +7706,7 @@ def t_system_is_byte_identical_afterwards():
 
 
 def t_crash_is_reported_and_recovered():
+    had = set(os.listdir(f"{BASE}/logs"))       # (reports other tests made)
     p = Plugin(CRASH)
     try:
         call("POST", "/api/debug/crash", timeout=5)
@@ -7006,7 +7714,7 @@ def t_crash_is_reported_and_recovered():
         pass
     p.proc.wait(10)
     assert p.proc.returncode == 70, p.proc.returncode
-    reports = [f for f in os.listdir(f"{BASE}/logs") if f.startswith("crash-")]
+    reports = [f for f in os.listdir(f"{BASE}/logs") if f.startswith("crash-") and f not in had]
     assert len(reports) == 1, reports
     text = open(f"{BASE}/logs/{reports[0]}").read()
     for needle in ("SIGSEGV", "thread:    web worker", ": POST /api/debug/crash",
@@ -7019,7 +7727,7 @@ def t_crash_is_reported_and_recovered():
         assert "recovered from a crash" in open("/tmp/notifications.txt").read()
         assert not os.path.exists(f"{BASE}/logs/last-crash")
         code, r = call("GET", "/api/crashes")
-        assert code == 200 and r["crashes"] == reports, r
+        assert code == 200 and [c for c in r["crashes"] if c not in had] == reports, r
         code, body = call("GET", "/api/crash", {"name": reports[0]})
         assert code == 200 and b"SIGSEGV" in body
     finally:
@@ -7040,9 +7748,9 @@ TESTS = [t_startup, t_console_look, t_ui_and_icon_served, t_mutations_need_token
          t_upload_is_verified, t_apply_verifies_and_is_read_only, t_reapply_picks_up_edits,
          t_stock_mirror_and_linked_staging, t_stock_copy_follows_the_system_folder, t_stage_folders_reused_without_links,
          t_firmware_mismatch_is_refused, t_delete_rules, t_concurrent_requests_during_apply,
-         t_restore_stock_cleans_up, t_overlays_reach_system_views, t_crash_loop_takes_theme_down, t_busy_overlay_is_never_forced, t_recovers_after_hard_kill, t_update_from_payload_manager, t_update_from_plain_elf, t_update_hands_over, t_update_at_boot, t_web_comes_back_after_rest_mode, t_takeover_when_web_is_down, t_update_checks_every_byte, t_update_proves_itself_first, t_update_that_took_the_console_down, t_running_copy_updates_after_rest, t_stop_tool_keeps_the_theme, t_font_waits_for_the_home_screen_to_start, t_installed_stop_tools_kept_current, t_exits_put_the_root_back, t_stop_tool_output_closed, t_no_stop_while_the_home_screen_has_the_font, t_failed_write_closes_its_file, t_survives_malformed_and_abusive_requests,
-         t_trickled_upload_is_cut, t_slow_clients_do_not_block_others, t_deep_folders_are_not_walked, t_nothing_deleted_under_a_mount, t_pictures_are_revalidated, t_log_rotates, t_media_policy, t_svg_subset, t_who_can_open_the_manager, t_settings_for_everyday, t_software_updates, t_first_app, t_music, t_music_playlist, t_theme_choices, t_settings_and_duplicate, t_mix_and_match, t_writes_from_many_threads_stay_whole, t_every_combination_holds, t_status_keeps_its_walk, t_storage_reserve, t_console_pictures, t_live_preview_inputs, t_icon_style_for_titles_installed_later, t_themes_of_many_folders, t_preview_pictures, t_save_and_discard, t_save_applies_only_when_needed, t_discard_applies_only_when_needed, t_discard_cut_off_is_put_back, t_cut_off_uploads_are_not_theme_files,
-         t_home_background_textures, t_interface_pictures, t_title_pictures, t_fonts, t_bc7_keeps_transparency, t_page_writes_the_consoles_zstd_frames, t_page_builds_playlists, t_page_checks_exports, t_page_tells_styled_icons, t_page_reads_the_home_rows, t_page_draws_the_control_center, t_page_bleeds_colour_into_clear_pixels, t_page_places_textures_against_their_edge, t_texture_sources, t_appearance_textures, t_shellui_exit_releases_sandbox, t_home_user_out_when_rest_begins, t_rests_in_a_row_keep_the_theme, t_sandbox_names_come_back, t_other_mounts_in_closed_sandboxes, t_overlays_come_out_newest_view_first, t_shellui_guard_holds_up, t_crash_takes_overlays_out_of_shellui, t_shellui_exits_during_apply, t_title_where, t_watch_files, t_home_music_at9, t_long_mount_paths_use_parent_folder, t_system_is_byte_identical_afterwards, t_crash_is_reported_and_recovered,
+         t_restore_stock_cleans_up, t_overlays_reach_system_views, t_crash_loop_takes_theme_down, t_crash_loop_when_the_choice_cant_be_written, t_busy_overlay_is_never_forced, t_recovers_after_hard_kill, t_update_from_payload_manager, t_update_from_plain_elf, t_update_hands_over, t_update_at_boot, t_web_comes_back_after_rest_mode, t_takeover_when_web_is_down, t_update_checks_every_byte, t_update_proves_itself_first, t_update_slow_to_start, t_update_that_took_the_console_down, t_running_copy_updates_after_rest, t_stop_tool_keeps_the_theme, t_font_waits_for_the_home_screen_to_start, t_installed_stop_tools_kept_current, t_exits_put_the_root_back, t_stop_tool_output_closed, t_no_stop_while_the_home_screen_has_the_font, t_failed_write_closes_its_file, t_survives_malformed_and_abusive_requests,
+         t_trickled_upload_is_cut, t_slow_clients_do_not_block_others, t_deep_folders_are_not_walked, t_nothing_deleted_under_a_mount, t_pictures_are_revalidated, t_a_stalled_page_blocks_nobody, t_log_rotates, t_signed_exports, t_media_policy, t_svg_subset, t_who_can_open_the_manager, t_settings_for_everyday, t_software_updates, t_first_app, t_music, t_music_playlist, t_theme_choices, t_settings_and_duplicate, t_mix_and_match, t_writes_from_many_threads_stay_whole, t_every_combination_holds, t_status_keeps_its_walk, t_storage_reserve, t_console_pictures, t_live_preview_inputs, t_icon_style_for_titles_installed_later, t_themes_of_many_folders, t_game_background, t_preview_pictures, t_save_and_discard, t_save_applies_only_when_needed, t_discard_applies_only_when_needed, t_discard_cut_off_is_put_back, t_cut_off_uploads_are_not_theme_files,
+         t_home_background_textures, t_moving_icons, t_interface_pictures, t_title_pictures, t_fonts, t_bc7_keeps_transparency, t_page_writes_the_consoles_zstd_frames, t_page_builds_playlists, t_page_checks_exports, t_page_tells_styled_icons, t_page_reads_the_home_rows, t_page_draws_the_control_center, t_page_bleeds_colour_into_clear_pixels, t_page_places_textures_against_their_edge, t_texture_sources, t_appearance_textures, t_shellui_exit_releases_sandbox, t_home_user_out_when_rest_begins, t_rests_in_a_row_keep_the_theme, t_crash_leaves_the_theme_off, t_home_screen_crashes_now_and_then, t_sandbox_names_come_back, t_other_mounts_in_closed_sandboxes, t_overlays_come_out_newest_view_first, t_shellui_guard_holds_up, t_crash_takes_overlays_out_of_shellui, t_shellui_exits_during_apply, t_title_where, t_broken_files, t_watch_files, t_home_music_at9, t_long_mount_paths_use_parent_folder, t_system_is_byte_identical_afterwards, t_crash_is_reported_and_recovered,
          t_privilege_failure_exits_cleanly]
 
 
@@ -7058,6 +7766,8 @@ def main():
         write(f"{GAME}/icon0.dds", dds_bc7(512, 512, flags=0xa1007))     # as on the console
         write(f"{GAME_SYS}/icon0.dds", dds_bc7(512, 512, flags=0xa1007))
         write(f"{PS4_APP}/icon0.dds", dds_dxt1(512, 512))
+        for folder in (GAME_SYS, PS4_APP):   # (the picture behind the home screen while each is selected)
+            write(f"{folder}/pic0.dds", dds_dxt1(1920, 1080))
         # Three of the console's tiles the icon style can take (a symbol on a dark see-through backing, as theirs are).
         for path, name, rgb in (("NPXS40047/appdb/default", "PlayStation Store", (40, 140, 230)),
                                 ("NPXS40071/appdb/default", "Game Library", (240, 240, 240)),

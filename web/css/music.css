@@ -51,7 +51,7 @@ pre.log {
 }
 .activity { display: grid; gap: 20px; }
 
-.drop { position: fixed; inset: 0; z-index: 50; display: none; place-items: center; background: rgba(6, 9, 17, .72); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.drop { position: fixed; inset: 0; z-index: 50; display: none; place-items: center; background: rgba(6, 9, 17, .9); }
 .drop.on { display: grid; }
 .drop div { border: 2px dashed rgba(255, 255, 255, .7); border-radius: 24px; padding: 56px 64px; text-align: center; }
 .drop strong { display: block; font-size: 1.5rem; font-weight: 400; margin-bottom: 6px; }

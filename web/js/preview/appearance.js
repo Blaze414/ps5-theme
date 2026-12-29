@@ -25,7 +25,7 @@ function apPreviewBox() {
 async function apPreviewShow() {
   if (!$("#ap-stage")) return;
   const id = state.editId, files = state.files, { look, view } = apView;
-  const where = { ...homeCardView(await homeRows(), files, homeIndex()), look };
+  const where = { ...homeCardView(await homeRows(), files, homeIndex()), look, width: stageWidth($("#ap-stage")) };
   const scene = view === "home" ? await homeScene(id, files, where) : await ccScene(id, files, where);
   const stage = $("#ap-stage");
   if (!stage || state.editId !== id || apView.look !== look || apView.view !== view) return;

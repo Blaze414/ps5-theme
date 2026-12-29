@@ -141,7 +141,7 @@ api_put_preview(request_t *req) {
   get_param(req->query, "id", id, sizeof(id));
   get_param(req->query, "kind", kind, sizeof(kind));
   if(!theme_exists(id)) return respond_error(req->fd, 404, "no such theme");
-  if(preview_path(id, kind, dst, sizeof(dst))) return respond_error(req->fd, 400, "kind: background, home, cc, picture or iconbg");
+  if(preview_path(id, kind, dst, sizeof(dst))) return respond_error(req->fd, 400, "kind: background, home, cc, picture, iconbg or gamebg");
   if(req->content_length <= 0) return respond_error(req->fd, 400, "empty upload");
   if((uint64_t)req->content_length > PREVIEW_MAX_BYTES) {
     return respond_error(req->fd, 413, "the preview picture is larger than 4 MB");
@@ -167,7 +167,7 @@ api_delete_preview(request_t *req) {
   get_param(req->query, "id", id, sizeof(id));
   get_param(req->query, "kind", kind, sizeof(kind));
   if(!theme_exists(id)) return respond_error(req->fd, 404, "no such theme");
-  if(preview_path(id, kind, path, sizeof(path))) return respond_error(req->fd, 400, "kind: background, home, cc, picture or iconbg");
+  if(preview_path(id, kind, path, sizeof(path))) return respond_error(req->fd, 400, "kind: background, home, cc, picture, iconbg or gamebg");
   themes_lock();
   int rc = access(path, F_OK) || (!preview_made(kind) && keep_snapshot(id)) || fs_unlink(path);
   themes_unlock();

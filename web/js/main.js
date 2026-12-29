@@ -155,6 +155,12 @@ document.addEventListener("click", async e => {
     case "pl-seam": return playPlaylist(true);
     case "rco-number": return numberPictures(el.dataset.path, el.dataset.vector === "1");
     case "rco-retry": return rcoRetry();
+    case "mv-sel": return mvSelect(el.dataset.id);
+    case "mv-pick": return mvPick();
+    case "mv-motion": return mvMotion(el.dataset.v);
+    case "mv-cancel": mvDrop(); return mvPaint();
+    case "mv-use": return mvUse();
+    case "mv-reset": return resetPicture(UI_RCO_PATH, mvPicked().pic.el);
     case "cc-sel": return ccSelect(el.dataset.id);
     case "cc-pick": return ccPick(el.dataset.id);
     case "cc-reset": return ccReset(el.dataset.id);
@@ -225,6 +231,16 @@ document.addEventListener("click", async e => {
       return;
     }
     case "istyle-remove": el.disabled = true; el.textContent = "Removing…"; await catchUp(); return removeIconStyle();
+    case "gamebg":
+    case "gamebg-picture": {
+      const how = el.dataset.v || "picture";
+      if (el.getAttribute("aria-pressed") === "true" && how !== "theme") return;   /* ("theme" again: made again) */
+      const ask = how === "picture" && (el.dataset.act === "gamebg-picture" || !gameBg.picture);   /* else the picture it came with */
+      const file = ask ? await pickFile("image/*") : null;
+      if (ask && !file) return;
+      document.querySelectorAll(".game-bg button").forEach(b => { b.disabled = true; });
+      return setGameBg(how, file);
+    }
     case "title-pic": {
       const file = await pickFile("image/*"), title = el.dataset.title, stem = el.dataset.stem;
       if (!file || !(await titlePicture(title, stem, file))) return;
@@ -283,6 +299,7 @@ document.addEventListener("click", async e => {
     case "storage-clean": return storageClean(el);
     case "access-mode": return accessMode(el);
     case "access-forget": return accessForget(el);
+    case "sign-off": return signOff(el);
     case "fit-pick": {
       if (state.fit === el.dataset.v) return;
       state.fit = el.dataset.v;
@@ -323,6 +340,7 @@ document.addEventListener("click", async e => {
 
 document.addEventListener("submit", async e => {
   if (e.target.id === "pair") { e.preventDefault(); return pairFinish(); }
+  if (e.target.id === "sign") { e.preventDefault(); return signAs(); }
   if (e.target.id !== "create") return;
   e.preventDefault();
   return submitCreate();
@@ -553,11 +571,13 @@ window.addEventListener("hashchange", e => {
   const left = state.route === "edit" ? themeById(state.editId) : null;
   state.confirming = "";
   stopPreview();
+  if (left) editorLeft();
   state.trim = null;
   /* Another part of the theme being edited: only the part beside the list changes */
-  const was = state.route === "edit" && $("#editor") ? state.editId : null;
+  const was = state.route === "edit" && $("#editor") ? state.editId : null, route = state.route;
   parseRoute();
-  if (was && state.route === "edit" && state.editId === was && themeById(was)) return showPane(true);
+  if (was && state.route === "edit" && state.editId === was && themeById(was)) { stopPictures($("#pane")); return showPane(true); }
+  if (state.route !== route) stopPictures(view);
   render();
   const f = document.activeElement;
   if (!f || f === document.body || !view.contains(f)) view.focus({ preventScroll: true });
@@ -570,10 +590,52 @@ window.addEventListener("hashchange", e => {
 
 /* Closing or reloading the page while something is being made or sent would cut it off: the browser asks first. */
 addEventListener("beforeunload", e => {
-  if (!progressStack.some(p => p.el.isConnected)) return;
+  if (!progressStack.some(p => p.el.isConnected && !p.again)) return;
   e.preventDefault();
   e.returnValue = "";
 });
+
+/* Pictures still being read for a page that was left: they would keep the browser's few connections to the console
+   busy, and the page opened next waiting. */
+function stopPictures(root) {
+  for (const img of root ? root.querySelectorAll("img") : []) if (!img.complete) img.removeAttribute("src");
+}
+/* What the editor keeps decoded, let go a while after it was left (and not on the way through the library). */
+let editorFree = 0;
+function editorLeft() {
+  clearTimeout(editorFree);
+  editorFree = setTimeout(() => {
+    if (state.route === "edit") return;
+    if (writing > 0 || styling || autoRun || progressStack.length || homeDrawing) return editorLeft();
+    imageCache.clear(); optPictures.clear(); textureCache.clear(); rcoThemeCache.clear();
+    mvLeft();
+    homePicsLater();
+  }, 20000);
+}
+
+/* In the editor, a 4K picture shown as a small thumbnail is swapped for one of its size once read: decoded it takes 33 MB, and a page
+   of them more than a phone's browser allows. */
+document.addEventListener("load", async e => {
+  const img = e.target, w = img.matches && img.matches("#pane .thumb img") ? Math.ceil(img.clientWidth * devicePixelRatio * 2) : 0;
+  if (!w || img.naturalWidth * img.naturalHeight < 1e6 || img.naturalWidth <= w * 1.5 || typeof createImageBitmap !== "function") return;
+  const src = img.src;
+  try {
+    const small = await loadPicture(src, w);
+    if (!small.close || !img.isConnected || img.src !== src) return;
+    const c = document.createElement("canvas");
+    c.width = small.width; c.height = small.height;
+    c.getContext("2d").drawImage(small, 0, 0);
+    small.close();
+    const blob = await new Promise(r => c.toBlob(r, "image/png"));
+    if (!blob || !img.isConnected || img.src !== src) return;
+    const url = URL.createObjectURL(blob), done = () => URL.revokeObjectURL(url);
+    img.addEventListener("load", done, { once: true });
+    img.addEventListener("error", done, { once: true });
+    setTimeout(done, 10000);   /* (one taken off the page before it was read) */
+    img.loading = "eager";
+    img.src = url;
+  } catch (x) { /* the whole one stays */ }
+}, true);
 
 /* Escape closes New theme, as Circle backs out of a menu on the console. */
 document.addEventListener("keydown", e => {

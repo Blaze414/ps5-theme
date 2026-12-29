@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,9 +57,36 @@ plat_leave(void) {
   if(write(leave_fd, line, (size_t)n + 6) < 0) { /* nothing better to do */ }
 }
 
+#ifdef COVERAGE
+/* Which lines ran, written twice a second: the tests end many copies with SIGKILL, which would lose it. */
+void __gcov_dump(void);
+void __gcov_reset(void);
+static pthread_mutex_t coverage_lock = PTHREAD_MUTEX_INITIALIZER;
+static void
+coverage_dump(void) {
+  pthread_mutex_lock(&coverage_lock);
+  __gcov_dump();
+  __gcov_reset();
+  pthread_mutex_unlock(&coverage_lock);
+}
+static void *
+coverage_often(void *arg) {
+  for(;;) usleep(500 * 1000), coverage_dump();
+  return arg;
+}
+__attribute__((constructor)) static void
+coverage_begins(void) {
+  pthread_t t;
+  if(!pthread_create(&t, NULL, coverage_often, NULL)) pthread_detach(t);
+}
+#endif
+
 _Noreturn void
 plat_exit(int code) {   /* (as on the console) */
   plat_leave();
+#ifdef COVERAGE
+  coverage_dump();
+#endif
   _exit(code);
 }
 
@@ -169,8 +197,9 @@ plat_mount_path_max(void) {
 }
 
 
+/* Never detached while in use (EBUSY), as on the PS5: forcing it there broke the system's own views. */
 int
-plat_unmount(const char *on) {
+plat_unmount_once(const char *on) {
   if(emulated()) {
     char under[PATH_MAX];
     struct stat st;
@@ -184,7 +213,6 @@ plat_unmount(const char *on) {
     if(unlink(on)) return -1;
     return rename(under, on);
   }
-  /* Like the PS5's: never detached while in use (EBUSY). */
   return umount2(on, 0);
 }
 
@@ -347,13 +375,6 @@ plat_wait_exit(int pid, int ms) {
     return 1;
   }
   return 0;
-}
-
-
-int
-plat_unmount_once(const char *on) {
-  if(emulated()) return plat_unmount(on);
-  return umount2(on, 0);
 }
 
 

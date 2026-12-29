@@ -4,7 +4,7 @@
 body:has(#savebar:not([hidden])) .toasts { bottom: 96px; }
 .toast .label, .toast .msg { white-space: pre-line; }
 .toast {
-  background: rgba(28, 34, 48, .97); border-radius: var(--radius); padding: 14px 16px 14px 34px; position: relative;
+  background: rgb(28, 34, 48); border-radius: var(--radius); padding: 14px 16px 14px 34px; position: relative;
   font-size: .9375rem; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); animation: rise .25s var(--ease);
 }
 .toast::before { content: ""; position: absolute; left: 16px; top: 22px; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }

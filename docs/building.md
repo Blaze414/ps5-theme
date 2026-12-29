@@ -79,6 +79,8 @@ offers each new release as an update.
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push to main and
 every pull request:
 
+- the [unit tests](testing.md) of every module under AddressSanitizer and again under ThreadSanitizer, and of the page
+  in Node;
 - the [end-to-end tests](testing.md), in a privileged container with real
   mounts, again with mounts emulated, and again under ThreadSanitizer, which
   stops at the first data race between threads;
@@ -180,6 +182,7 @@ folder rebuilds the same too, but its zip files record the files' times.
 | `src/software.c`, `src/https.c`, `src/tls_config.h` | Updates from the newest GitHub release: the release read and checked, downloads over Mbed TLS, the app's files put in place |
 | `src/running.c` | Finding the running copy, and asking it over its own web port (shared with the stop tool) |
 | `src/autostyle.c` | The icon styler: games installed later styled in the theme's icon style |
+| `src/gamebg.c` | One background for every game: its textures, the games each apply puts it behind, games installed later |
 | `src/meta.c` | The ELF's own description and logo, in sections the console never loads |
 | `src/fsguard.c` | The write guard and file helpers (atomic writes, linked copies), each write made in the folder it checked |
 | `src/policy.c` | What can be themed, and the checks for each kind of file |
@@ -187,11 +190,15 @@ folder rebuilds the same too, but its zip files record the files' times.
 | `src/svg.c` | SVG pictures: the subset the console's own use, parsed |
 | `src/rco.c` | Interface resource file checks |
 | `src/font.c` | The check a replacement font must pass |
+| `src/jpeg.c` | The check of a whole JPEG, every block decoded |
+| `src/video.c` | The check a replacement MP4 must pass |
+| `src/signing.c` | Signatures on exported themes: the console's key, signing, checking |
 | `src/png.c`, `src/inflate.c` | PNG pictures checked against the console's own, and the inflate they need |
 | `src/texture.c` | DDS texture checks |
 | `src/zstd.c` | Zstandard decoder with XXH64 |
 | `src/atrac9.c`, `src/atrac9_tables.h` | ATRAC9 checks and codebooks |
 | `src/tile.c` | The Themes tile |
+| `src/session.c` | How the last session on the console ended, and leaving the theme off after a crash |
 | `src/crash.c`, `src/log.c` | Crash reports, logging and notifications |
 | `src/platform_ps5.c`, `src/platform.h` | Everything specific to the console, and the system calls the SDK's libc gets wrong |
 | `web/index.html` | The manager's page: its markup, and its style sheets and scripts in order |
@@ -215,6 +222,7 @@ folder rebuilds the same too, but its zip files record the files' times.
 | `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md` | The forms for bug reports and hardware test reports, and the checklist for a pull request |
 | `CONTRIBUTING.md`, `docs/architecture.md`, `docs/decisions.md` | For contributors: the rules, the map of the code, and the reasons behind it |
 | `tests/host/` | End-to-end tests and the fake console (`rco_fixture.py` builds resource files) |
+| `tests/unit/` | Unit tests: one program per module of `src/`, `web.js` for the page, `page.mjs` for the page in a browser, `coverage.py` for what they ran |
 | `tests/atrac9/`, `tests/zstd/` | Codec cross-checks |
 | `tests/fsguard/` | The write guard raced by a thread swapping folders for links |
 | `tests/fuzz/` | Fuzzing the parsers |

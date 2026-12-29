@@ -213,7 +213,7 @@ api_put_source(request_t *req) {
     snprintf(dir, sizeof(dir), "%s", dst);
     *strrchr(dir, '/') = 0;
     themes_lock();
-    int rc = !theme_exists(id) || fs_mkdirs(dir) || keep_snapshot(id);
+    int rc = !theme_exists(id) || access(from, F_OK) || fs_mkdirs(dir) || keep_snapshot(id);   /* (it may be gone by now) */
     if(!rc && strcmp(from, dst)) {
       /* a hard link where the filesystem has them (the console's /data hasn't), else a copy made here, so the
          picture never crosses the network twice */

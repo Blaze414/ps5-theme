@@ -22,7 +22,6 @@ typedef struct access_device {
   int this_one;       /* the device asking */
 } access_device_t;
 
-void        access_init(void);
 int         access_mode(void);
 int         access_set_mode(int mode);
 const char *access_mode_name(int mode);

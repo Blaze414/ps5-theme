@@ -23,7 +23,7 @@ function placeOptionsHtml(path) {
         <canvas data-opt="place" data-path="${esc(path)}" data-v="${v}" width="176" height="60"></canvas><b>${esc(name)}</b><small>${esc(what)}</small></button>`).join("")}</div>`;
 }
 
-const optPictures = new LimitedCache(6);   /* "<theme>|<path>|<stamp>" -> the kept picture, decoded */
+const optPictures = new LimitedCache(3);   /* "<theme>|<path>|<stamp>" -> the kept picture, decoded */
 async function keptPicture(path) {
   const key = `${state.editId}|${path}|${stamp}`;
   if (optPictures.has(key)) return optPictures.get(key);
@@ -171,7 +171,7 @@ function themePaneHtml(t) {
 }
 
 function renderAspect(asp) {
-  if (asp.id === "interface") renderAspect(aspectById("control-center"));   /* shows the same file's icons */
+  if (asp.id === "interface") for (const id of ["control-center", "animations"]) renderAspect(aspectById(id));   /* they show the same file's icons */
   const el = $(`#aspect-${asp.id}`);
   if (!el) { syncNav(asp.id); return; }
   const replaced = aspectReplaced(asp);
@@ -228,7 +228,7 @@ function dropZone(asp, title, detail) {
 
 /* A piece's picture: the theme's, the one you attached (kept with the theme) where the browser can't show the console's
    format, or the console's own. A piece with no picture to show has a drawing of its kind. */
-const KIND_GLYPH = { texture: "images", audio: "sounds", font: "fonts", video: "video", json: "animations", rco: "interface" };
+const KIND_GLYPH = { texture: "images", audio: "sounds", font: "fonts", video: "video", rco: "interface" };
 function thumbFor(a) {
   const rep = state.files.has(a.path);
   const cls = `thumb${rep ? " replaced" : ""}`;
@@ -261,6 +261,12 @@ const SOUND_FILES = {
   "sfx_initialboot.at9": "First start, during set-up", "sfx_transition.at9": "A soft swell (when it plays isn't known yet)",
 };
 const soundName = path => SOUND_FILES[baseName(path)] || baseName(path);
+/* The console's moving pictures by what they show. */
+const ANIM_FILES = {
+  "AstroEmoji_ASTONISHED.png": "Astro, astonished", "AstroEmoji_LAUGH_noCompress.png": "Astro, laughing", "AstroEmoji_LOVE.png": "Astro, in love",
+  "AstroEmoji_SAD.png": "Astro, sad", "anim_soundwave_left.png": "3D audio setup: the sound wave",
+};
+const animName = path => ANIM_FILES[baseName(path)] || (/\/huntTutorial\//.test(path) ? "Tutorial: a tilted pulse" : /\/leonardoTutorial\//.test(path) ? "Tutorial: a round pulse" : baseName(path));
 
 /* A part's rows in groups people look for them by: fonts by where they are used, Appearance pieces by look. Each
    group folds; it opens when it is the first one or holds something replaced, and stays as it was left. A search
@@ -313,7 +319,8 @@ function aspectBody(asp) {
   const uiBox = asp.id === "sounds" ? `<div id="ui-sounds">${uiSoundsBox()}</div>` : "";
   if (uiBox) setTimeout(uiSoundsShow);
   const all = aspectAssets(asp);
-  if (!all.length) return `<p class="note">This firmware has no ${esc(asp.title.toLowerCase())} that can be themed. Anything else replaceable is under Other images.</p>${uiBox}`;
+  const moving = asp.id === "animations" ? movingBox() : "";
+  if (!all.length && !moving) return `<p class="note">This firmware has no ${esc(asp.title.toLowerCase())} that can be themed. Anything else replaceable is under Other images.</p>${uiBox}`;
 
   if (asp.mode === "single") {
     tileNamesEnsure();
@@ -350,7 +357,7 @@ function aspectBody(asp) {
   const search = groupsAll.length > 12
     ? `<div class="toolbar"><input type="search" data-filter-aspect="${asp.id}" placeholder="Search ${esc(asp.title.toLowerCase())}" value="${esc(state.filters[asp.id] || "")}" aria-label="Search ${esc(asp.title)}"></div>` : "";
   const more = groups.length > page ? `<div><button class="btn sm" data-act="more" data-aspect="${asp.id}">Show more (${groups.length - page})</button></div>` : "";
-  if (!groups.length) return `${search}<p class="note">Nothing matches.</p>`;
+  if (!groups.length) return `${search}<p class="note">Nothing matches.</p>${moving}`;
 
   if (asp.mode === "tiles") {
     return `${search}<p class="note">Select one to replace it, or drop a picture on it.</p>
@@ -379,14 +386,14 @@ function aspectBody(asp) {
   return `${soundsFirst}${search}${fontNote}${appearanceNote}${asp.id === "appearance" ? apPreviewBox() : ""}${rowsGrouped(asp, list, filter, g => {
       const rep = g.assets.filter(a => state.files.has(a.path)).length;
       const a0 = g.assets[0];
-      const isFont = asp.id === "fonts", isAppearance = asp.id === "appearance", isSound = asp.id === "sounds";
+      const isFont = asp.id === "fonts", isAppearance = asp.id === "appearance", isSound = asp.id === "sounds", isAnim = asp.id === "animations";
       const play = asp.id === "sounds" && ext(a0.path) === "wav"
         ? `<button class="btn sm ghost" data-act="wav-play" data-src="${esc(rep ? `/api/theme/file?${q({ id: state.editId, path: a0.path })}&v=${stamp}` : `/api/asset?${q({ path: a0.path })}`)}">Play</button>` : "";
-      const title = isFont ? fontName(a0.path) : isAppearance ? appearanceName(a0.path) : isSound ? soundName(a0.path) : g.name;
+      const title = isFont ? fontName(a0.path) : isAppearance ? appearanceName(a0.path) : isSound ? soundName(a0.path) : isAnim ? animName(a0.path) : g.name;
       const file = baseName(a0.path) === title ? "" : `${baseName(a0.path)} · `;   // a file known only by its name isn't named twice
       return `<div class="row-item${rep ? " replaced" : ""}" data-drop-group="${esc(g.key)}" data-aspect="${asp.id}">
         <div class="info"><div class="file">${esc(title)}${isFont && FONT_HOME.test(baseName(a0.path)) ? ` <span class="tag">Home screen</span>` : ""}${rep ? ` <span class="tag on">Replaced</span>` : ""}</div>
-          <div class="dir">${isFont || isAppearance || isSound ? `${esc(file)}${fmtSize(a0.size)}` : esc(g.dir)}${g.assets.length > 1 ? ` · ${plural(g.assets.length, "variant")}` : ""}</div>${isFont && rep ? fontSample(a0.path) : ""}${
+          <div class="dir">${isFont || isAppearance || isSound || isAnim ? `${esc(file)}${fmtSize(a0.size)}` : esc(g.dir)}${g.assets.length > 1 ? ` · ${plural(g.assets.length, "variant")}` : ""}</div>${isFont && rep ? fontSample(a0.path) : ""}${
           isAppearance && textureAnchor(a0.path).band ? `<label class="note check"><input type="checkbox" data-keep="${esc(a0.path)}"${keepClearFor(a0.path) ? " checked" : ""}> Keep the clock and icons clear${help("The clock and the search and settings icons are drawn over the top of this piece: a white or solid picture there hides them. On, the top 26% is left empty and the picture goes below it.")}</label>` : ""}</div>
         <div class="acts">${play}${isAppearance ? (() => {
           const pl = placementFor(a0.path);
@@ -410,7 +417,7 @@ function aspectBody(asp) {
           <button class="btn sm" data-act="attach-group" data-group="${esc(g.key)}" data-aspect="${asp.id}">${rep ? "Replace" : "Attach"}</button>
           ${rep ? `<button class="btn sm ghost danger" data-act="reset-group" data-group="${esc(g.key)}" data-aspect="${asp.id}">Reset</button>` : ""}
         </div>${isAppearance && rep && state.sources.has(a0.path) ? placeOptionsHtml(a0.path) : ""}</div>`;
-    })}${more}${asp.id === "appearance" ? `<div id="appearance-colors">${colorsBox()}</div>` : ""}${soundsFirst ? "" : uiBox}`;
+    })}${more}${asp.id === "appearance" ? `<div id="appearance-colors">${colorsBox()}</div>` : ""}${soundsFirst ? "" : uiBox}${moving}`;
 }
 
 const gainLabel = g => (g ? `${g > 0 ? "+" : "−"}${Math.abs(g)} dB` : "same loudness as the console's music");

@@ -42,9 +42,10 @@ function cleanChoices(c) {
     if (typeof st.mine === "boolean") o.mine = st.mine;
     if (Array.isArray(st.titles)) o.titles = st.titles.filter(x => typeof x === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(x)).slice(0, 4000);
     if (Array.isArray(st.hand)) o.hand = st.hand.filter(x => typeof x === "string" && /^[A-Z0-9]{9}$/.test(x)).slice(0, 4000);
-    if (Array.isArray(st.tiles)) o.tiles = st.tiles.filter(x => typeof x === "string" && x in STYLE_TILES);   /* (the system tiles chosen) */
+    if (Array.isArray(st.tiles)) o.tiles = st.tiles.filter(x => typeof x === "string" && Object.keys(STYLE_TILES).includes(x));   /* (the system tiles chosen) */
     if (Object.keys(o).length) out.iconStyle = o;
   }
+  if (typeof c.gameBg === "string" && c.gameBg.length <= 600) out.gameBg = c.gameBg;   /* the background file the games' was made from */
   if (c.songs && typeof c.songs === "object" && !Array.isArray(c.songs)) {
     for (let s = 1; s <= MUSIC_MAX_TRACKS; s++) {
       const n = c.songs[s];

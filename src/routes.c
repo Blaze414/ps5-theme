@@ -68,6 +68,11 @@ static const route_t routes[] = {
   { "GET",    "/api/status",            api_status,          ACCESS_OPEN_NOT, 0 },
   { "GET",    "/api/settings",          api_settings,        ACCESS_OPEN_NOT, 0 },
   { "POST",   "/api/settings",          api_set_setting,     ACCESS_OPEN_NOT, 0 },
+  { "GET",    "/api/signing",           api_signing,         ACCESS_OPEN_NOT, 0 },
+  { "POST",   "/api/signing",           api_sign_as,         ACCESS_OPEN_NOT, 0 },
+  { "DELETE", "/api/signing",           api_sign_off,        ACCESS_OPEN_NOT, 0 },
+  { "POST",   "/api/signing/export",    api_sign_export,     ACCESS_OPEN_NOT, 0 },
+  { "POST",   "/api/signing/check",     api_sign_check,      ACCESS_OPEN_NOT, 0 },
   { "GET",    "/api/software",          api_software,        ACCESS_OPEN_NOT, 0 },
   { "POST",   "/api/software/check",    api_software_check,  ACCESS_OPEN_NOT, 0 },
   { "POST",   "/api/software/install",  api_software_install, ACCESS_OPEN_NOT, 0 },
@@ -107,6 +112,9 @@ static const route_t routes[] = {
   { "GET",    "/api/theme/icon-style",  api_get_icon_style,  ACCESS_OPEN_NOT, THEME_READ },
   { "PUT",    "/api/theme/icon-style",  api_put_icon_style,  ACCESS_OPEN_NOT, 0 },
   { "POST",   "/api/theme/icon-style",  api_post_icon_style, ACCESS_OPEN_NOT, 0 },
+  { "GET",    "/api/theme/game-background", api_get_game_bg, ACCESS_OPEN_NOT, THEME_READ },
+  { "PUT",    "/api/theme/game-background", api_put_game_bg, ACCESS_OPEN_NOT, 0 },
+  { "DELETE", "/api/theme/game-background", api_delete_game_bg, ACCESS_OPEN_NOT, 0 },
 
   /* The console's own files, read-only. */
   { "GET",    "/api/assets",            api_assets,          ACCESS_OPEN_NOT, 0 },

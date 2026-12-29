@@ -8,13 +8,13 @@
 
 const PREVIEW_W = 1920, PREVIEW_H = 1080;   /* the console's own interface size, and the Themes app's screen */
 
-const PREVIEW_FILES = [["background", "preview.jpg"], ["picture", "picture.jpg"], ["iconbg", "icon-backdrop.jpg"]];   /* in a theme .zip */
+const PREVIEW_FILES = [["background", "preview.jpg"], ["picture", "picture.jpg"], ["iconbg", "icon-backdrop.jpg"], ["gamebg", "game-background.jpg"]];   /* in a theme .zip */
 const coverUrl = t => `/api/theme/preview?${q({ id: t.id })}&v=${t.coverTime}-${stamp}-${homeDrawnAt.get(t.id) || 0}`;
 
 /* A 16:9 JPEG of an image, video frame or canvas, fitted as `fit`. */
-async function previewJpeg(src, w, h, fit) {
+async function previewJpeg(src, w, h, fit, W = PREVIEW_W, H = PREVIEW_H) {
   const c = document.createElement("canvas");
-  c.width = PREVIEW_W; c.height = PREVIEW_H;
+  c.width = W; c.height = H;
   const ctx = c.getContext("2d");
   ctx.imageSmoothingQuality = "high";
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, c.width, c.height);
@@ -24,7 +24,11 @@ async function previewJpeg(src, w, h, fit) {
     dw = w * sc; dh = h * sc;
   }
   ctx.drawImage(src, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
-  const blob = await new Promise(resolve => c.toBlob(resolve, "image/jpeg", 0.92));
+  let blob = null;
+  for (const quality of [0.92, 0.8, 0.6]) {   /* the plugin keeps up to 4 MB: a busy 4K picture passes that */
+    blob = await new Promise(resolve => c.toBlob(resolve, "image/jpeg", quality));
+    if (blob && blob.size <= 4 << 20) break;
+  }
   if (!blob) throw new Error("this browser could not make the picture");
   await loadImage(URL.createObjectURL(blob)).then(img => URL.revokeObjectURL(img.src));  /* check it reads back */
   return blob;
@@ -89,6 +93,7 @@ function unzstdStored(b) {
     if (o + 3 > b.length) throw new Error("truncated zstd");
     const h = b[o] | (b[o + 1] << 8) | (b[o + 2] << 16), type = (h >> 1) & 3, size = h >>> 3;
     o += 3;
+    if (o + (type ? 1 : size) > b.length) throw new Error("truncated zstd");
     if (type === 0) { parts.push(b.subarray(o, o + size)); o += size; }
     else if (type === 1) { parts.push(new Uint8Array(size).fill(b[o])); o += 1; }
     else throw new Error("compressed zstd");
@@ -149,21 +154,25 @@ function backgroundFile(paths) {
   return bgs.sort((a, b) => rank(a) - rank(b))[0] || null;
 }
 
-async function previewFromTheme(id) {
-  const { files } = await api("GET", "/api/theme/files", { id });
-  const path = backgroundFile(files.map(f => f.path));
-  if (!path) return false;
+/* The picture in a theme's background file, to draw: [source, width, height]. */
+async function backgroundPicture(id, path) {
   const url = `/api/theme/file?${q({ id, path })}`;
-  let src, w, h;
   if (/\.dds(\.zst)?$/i.test(path)) {
     const res = await fetch(url);
     if (!res.ok) throw new Error("could not read the background");
     let bytes = new Uint8Array(await res.arrayBuffer());
     if (/\.zst$/i.test(path)) bytes = unzstdStored(bytes);
-    src = await ddsCanvas(bytes); w = src.width; h = src.height;
-  } else {
-    [src, w, h] = await previewSource(url, /\.(mp4|webm|m4v)$/i.test(path));
+    const c = await ddsCanvas(bytes);
+    return [c, c.width, c.height];
   }
+  return previewSource(url, /\.(mp4|webm|m4v)$/i.test(path));
+}
+
+async function previewFromTheme(id) {
+  const { files } = await api("GET", "/api/theme/files", { id });
+  const path = backgroundFile(files.map(f => f.path));
+  if (!path) return false;
+  const [src, w, h] = await backgroundPicture(id, path);
   await savePreview(id, "background", await previewJpeg(src, w, h, "stretch"));
   return true;
 }

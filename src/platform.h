@@ -36,7 +36,6 @@ void     plat_klog(const char *msg);
 
 /* Read-only overlay of directory `from` onto directory `on`. */
 int      plat_mount_ro(const char *from, const char *on);
-int      plat_unmount(const char *on);
 
 /* Longest mount point path the kernel accepts (FreeBSD MNAMELEN - 1). */
 size_t   plat_mount_path_max(void);
@@ -211,6 +210,7 @@ int     ps5_statfs(const char *path, struct statfs *sf);
 int     ps5_getfsstat(struct statfs *buf, long size, int mode);
 int     ps5_nmount(struct iovec *iov, unsigned int n, int flags);
 int     ps5_unmount(const char *dir, int flags);
+void   *ps5_mmap(void *at, size_t len, int prot, int flags, int fd, long off);
 int     ps5_thr_self(long *id);
 int     ps5_thr_set_name(long id, const char *name);
 #define openat(...)              ps5_openat(__VA_ARGS__)
@@ -225,6 +225,7 @@ int     ps5_thr_set_name(long id, const char *name);
 #define getfsstat(b, n, m)       ps5_getfsstat(b, n, m)
 #define nmount(v, n, f)          ps5_nmount(v, n, f)
 #define unmount(d, f)            ps5_unmount(d, f)
+#define mmap(a, n, p, f, d, o)   ps5_mmap(a, n, p, f, d, o)
 #define thr_self(i)              ps5_thr_self(i)
 #define thr_set_name(i, n)       ps5_thr_set_name(i, n)
 #endif

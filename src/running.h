@@ -25,4 +25,15 @@ int release_overlays(const char *under, int (*match)(const char *on), char (*rec
 /* The same from the mount table only, looking for process `pid` to be gone meanwhile (*gone: when, ms; 0: not seen). */
 int release_watching(const char *under, int (*match)(const char *on), int pid, long long *gone, int *stuck);
 
+/* Held while an overlay goes on or comes off, from the look at what is mounted there to the change itself. The engine
+   and the ShellUI guard can want the same one out at the same moment, and an unmount goes by name: the second took
+   what was under it, a view of the system's (up to 2.22). Held for good by a copy about to exit, so it never ends with
+   the guard half way. */
+void overlays_lock(void);
+void overlays_unlock(void);
+void overlays_lock_crashed(void);   /* for the crash handler: a second at most, as the thread that crashed may hold it */
+/* The overlay of ours on top at `on`, tried `tries` times 200 ms apart while it is in use (the lock let go of between).
+   0 out; 1 nothing of ours on top there; -1 with errno. */
+int  take_out(const char *on, int tries);
+
 #endif

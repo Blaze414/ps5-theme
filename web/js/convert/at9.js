@@ -2,17 +2,32 @@
 
 /* ---- ATRAC9: the console's own sounds and home music (atrac9.js) ---- */
 
-const at9Stock = new Map();   /* system .at9 path -> { bytes, file, rms } */
+const at9Stock = new Map();   /* system .at9 path -> a promise of { bytes, file, rms }, `rms` itself one once at9Loudness asked */
 
-async function stockAt9(path) {
+function stockAt9(path) {
   if (!at9Stock.has(path)) {
-    const res = await fetch(`/api/asset?${q({ path })}`);
-    if (!res.ok) throw new Error("could not read the system sound");
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const file = ATRAC9.parseFile(bytes);
-    at9Stock.set(path, { bytes, file, rms: ATRAC9.downmixRms(file) });
+    at9Stock.set(path, (async () => {
+      const res = await fetch(`/api/asset?${q({ path })}`);
+      if (!res.ok) throw new Error("could not read the system sound");
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return { bytes, file: ATRAC9.parseFile(bytes), rms: null };
+    })().catch(e => { at9Stock.delete(path); throw e; }));
   }
   return at9Stock.get(path);
+}
+
+/* How loud the system sound is. Finding out decodes all of it, seconds of work for the home music, so it is asked for
+   only when something is converted, and done by the encoder's worker; on the page if that can't start. */
+function at9Loudness(stock) {
+  return stock.rms = stock.rms || new Promise(resolve => {
+    const onPage = () => resolve(ATRAC9.downmixRms(stock.file));
+    let worker;
+    try { worker = new Worker("atrac9.js"); } catch (e) { return onPage(); }
+    const end = f => { worker.terminate(); f(); };
+    worker.onmessage = e => end(() => e.data.loudness === undefined ? onPage() : resolve(e.data.loudness));
+    worker.onerror = () => end(onPage);
+    worker.postMessage({ loudnessOf: stock.bytes });
+  }).catch(e => { stock.rms = null; throw e; });
 }
 
 /* The longest audio a replacement may hold: the console accepts up to twice
@@ -89,7 +104,7 @@ async function at9For(path, chans, rate, gainDb, onProgress, intro = 0) {
   const cfg = stock.file.config;
   let st = await resample(chans.length === 1 ? [chans[0], chans[0]] : chans.slice(0, 2), rate, cfg.rate);
   const max = at9MaxSamples(stock), trimmed = st[0].length > max;
-  st = matchLoudness(trimWithFade(st, max, cfg.rate), stock.rms, gainDb);
+  st = matchLoudness(trimWithFade(st, max, cfg.rate), await at9Loudness(stock), gainDb);
   const introSamples = Math.min(Math.round(intro * cfg.rate), Math.max(0, st[0].length - cfg.rate));
   const res = await encodeAt9(stock.bytes, st[0], st[1], onProgress, introSamples);
   return { blob: new Blob([res.bytes], { type: "audio/x-at9" }), seconds: res.samples / cfg.rate, trimmed };

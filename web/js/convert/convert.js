@@ -2,6 +2,22 @@
 
 /* ================================================================ conversions (verified) */
 
+/* A picture to draw, no wider than `width`, read and made smaller off the page's own thread: a 4K PNG drawn as it
+   comes stops the page for a third of a second on a phone, and takes 33 MB. */
+async function loadPicture(url, width) {
+  if (typeof createImageBitmap !== "function") return loadImage(url);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("could not read the image");
+  const blob = await res.blob(), head = new DataView(await blob.slice(0, 24).arrayBuffer());
+  const png = head.byteLength === 24 && head.getUint32(0) === 0x89504e47 ? head.getUint32(16) : 0;
+  let pic;
+  try { pic = await createImageBitmap(blob, png > width ? { resizeWidth: width, resizeQuality: "high" } : {}); }
+  catch (e) { return loadImage(url); }   /* (an SVG, or a browser that doesn't resize) */
+  if (pic.width <= width) return pic;
+  const small = await createImageBitmap(pic, { resizeWidth: width, resizeHeight: Math.round(pic.height * width / pic.width), resizeQuality: "high" });
+  pic.close();
+  return small;
+}
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -66,6 +82,18 @@ function webpLike(out, stock) {
   return out;
 }
 
+/* Whether a PNG is an animated one (an acTL chunk before its picture). */
+function pngMoves(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 20 || dv.getUint32(0) !== 0x89504e47) return false;
+  for (let at = 8; at + 12 <= b.length; at += 12 + dv.getUint32(at)) {
+    const type = dv.getUint32(at + 4);
+    if (type === 0x6163544c) return true;    /* acTL */
+    if (type === 0x49444154) return false;   /* IDAT */
+  }
+  return false;
+}
+
 /* Re-encode an image to the asset's exact format (the one its file really
    holds) and pixel size, then decode the result again to prove it. */
 async function imageForAsset(file, assetPath) {
@@ -87,7 +115,15 @@ async function imageForAsset(file, assetPath) {
   } finally { URL.revokeObjectURL(url); URL.revokeObjectURL(stockUrl); }
   const w = stock.naturalWidth, h = stock.naturalHeight;
   if (!w || !h) throw new Error("could not read the system image size");
-  if (file.type === mime && img.naturalWidth === w && img.naturalHeight === h) return file;
+  if (pngMoves(new Uint8Array(await file.arrayBuffer())) && mime === "image/png") {
+    /* drawn on a canvas it would stop at its first frame: it goes in as it is, where the console's own moves too */
+    if (pngMoves(stockBytes)) {
+      if (img.naturalWidth === w && img.naturalHeight === h) return file;
+      throw new Error(`this animation is ${img.naturalWidth}×${img.naturalHeight}: it must be ${w}×${h}, like the console's own`);
+    }
+  } else if (file.type === mime && mime === "image/png" && img.naturalWidth === w && img.naturalHeight === h) return file;
+  /* Any other still is drawn again, one of the right format and size too: what reaches the console is the browser's
+     own encoding of the picture, never the bytes of a file from elsewhere. (A PNG the plugin unpacks whole.) */
 
   const canvas = document.createElement("canvas");
   canvas.width = w; canvas.height = h;
@@ -101,6 +137,8 @@ async function imageForAsset(file, assetPath) {
   }
   ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
   let blob = await new Promise(r => canvas.toBlob(r, mime, 0.92));
+  /* Safari can't make a WebP: one of the right size goes in as it is, once it has opened whole. */
+  if (blob && blob.type !== mime && file.type === mime && img.naturalWidth === w && img.naturalHeight === h) { await opensHere(file); return file; }
   if (!blob || blob.type !== mime) throw new Error(`this browser cannot make ${MIME_NAME[mime] || mime} pictures; use Chrome, Edge or Firefox for this one`);
   if (mime === "image/webp") blob = new Blob([webpLike(new Uint8Array(await blob.arrayBuffer()), stockBytes)], { type: mime });
   const check = URL.createObjectURL(blob);
@@ -118,7 +156,7 @@ function parseWav(buf) {
   const info = {};
   for (let o = 12; o + 8 <= buf.byteLength; ) {
     const id = tag(o), size = dv.getUint32(o + 4, true);
-    if (id === "fmt ") {
+    if (id === "fmt " && o + 24 <= buf.byteLength) {
       info.format = dv.getUint16(o + 8, true); info.channels = dv.getUint16(o + 10, true);
       info.rate = dv.getUint32(o + 12, true); info.bits = dv.getUint16(o + 22, true);
     } else if (id === "data") {
@@ -188,8 +226,8 @@ function pcmWav(chans, rate) {
 /* Channel data of a 16-bit PCM WAV. */
 function wavChannels(buf) {
   const info = parseWav(buf);
-  if (!info || info.format !== 1 || info.bits !== 16) throw new Error("the theme's music is not a 16-bit PCM WAV");
-  const n = Math.floor(info.dataSize / (2 * info.channels));
+  if (!info || info.format !== 1 || info.bits !== 16 || !info.channels || !info.rate) throw new Error("the theme's music is not a 16-bit PCM WAV");
+  const n = Math.floor(Math.min(info.dataSize, buf.byteLength - info.dataOffset) / (2 * info.channels));   /* (one cut short: what is there) */
   const dv = new DataView(buf, info.dataOffset, n * 2 * info.channels);
   const chans = [...Array(info.channels)].map(() => new Float32Array(n));
   for (let i = 0, o = 0; i < n; i++) for (let c = 0; c < info.channels; c++, o += 2) chans[c][i] = dv.getInt16(o, true) / 32768;

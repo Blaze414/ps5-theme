@@ -51,7 +51,7 @@ async function homeKeep(id, kind, draw, scene) {
 }
 async function homeDrawQueued() {
   if (homeDrawing) return;
-  if (writing > 0) { homeTimer = setTimeout(homeDrawQueued, 1500); return; }   /* (after the uploads under way) */
+  if (writing > 0 || $("#pv-overlay")) { homeTimer = setTimeout(homeDrawQueued, 1500); return; }   /* (after the uploads under way, or a preview being looked at) */
   homeDrawing = true;
   /* several at once (the first visit after an update, themes imported): a message says so, with how far it has got */
   let p = null, done = 0, drawn = 0;
@@ -59,7 +59,7 @@ async function homeDrawQueued() {
     while (homeDirty.size) {
       const id = homeDirty.values().next().value, total = done + homeDirty.size;
       homeDirty.delete(id);
-      if (!p && total > 1) p = progressToast("Drawing previews");
+      if (!p && total > 1) p = progressToast("Drawing previews"), p.again = true;   /* (cut off, the next visit draws them) */
       if (p) p.set(`Drawing previews: ${(themeById(id) || { name: id }).name} (${done + 1} of ${total})`, done / total, (done + 1) / total);
       done++;
       let ok = false;
@@ -77,6 +77,7 @@ async function homeDrawQueued() {
     }
   } finally {
     homeDrawing = false;
+    homePicsLater();
     if (p) p.done(drawn ? `Previews ready for ${plural(drawn, "theme")}: the library's cards, and Triangle in the Themes app.` : "", "ok");
   }
 }

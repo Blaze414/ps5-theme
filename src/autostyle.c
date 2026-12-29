@@ -52,6 +52,7 @@
 #include "apply.h"
 #include "config.h"
 #include "fsguard.h"
+#include "gamebg.h"
 #include "log.h"
 #include "media.h"
 #include "policy.h"
@@ -546,12 +547,12 @@ autostyle_note(char *out, size_t size, const char (*styled)[16], int nstyled, co
   names_of(back, nback, b, sizeof(b));
   int many = nstyled + nback > 1 || nback;
   if(nstyled && nback) {
-    snprintf(out, size, "ps5-theme: icon%s styled for %s; the theme's pictures are back for %s. Rest mode shows them.",
+    snprintf(out, size, "ps5-theme: icon%s styled for %s; the theme's pictures are back for %s.\nRest mode shows them.",
              nstyled > 1 ? "s" : "", a, b);
   } else if(nstyled) {
-    snprintf(out, size, "ps5-theme: icon%s styled for %s. Rest mode shows %s.", nstyled > 1 ? "s" : "", a, many ? "them" : "it");
+    snprintf(out, size, "ps5-theme: icon%s styled for %s.\nRest mode shows %s.", nstyled > 1 ? "s" : "", a, many ? "them" : "it");
   } else {
-    snprintf(out, size, "ps5-theme: the theme's pictures are back for %s. Rest mode shows them.", b);
+    snprintf(out, size, "ps5-theme: the theme's pictures are back for %s.\nRest mode shows them.", b);
   }
 }
 
@@ -714,10 +715,13 @@ remember_made(const char *dir, const char *title) {
   size_t len = 0;
   snprintf(path, sizeof(path), "%s/made.txt", dir);
   themes_lock();   /* the page clears the list under the same lock: never written back from a stale copy */
-  uint8_t *old = read_file(path, 64u << 10, &len);
+  uint8_t *old = read_file(path, 256u << 10, &len);
+  struct stat st;
+  int unread = !old && !stat(path, &st) && st.st_size > 0;   /* (a list that can't be read is never replaced by a shorter one) */
   size_t n = strlen(title);
-  char *all = malloc(len + n + 2);
-  if(all) {
+  char *all = unread ? NULL : malloc(len + n + 2);
+  if(!all) log_err("icon style: could not note %s as styled", title);
+  else {
     if(old) memcpy(all, old, len);
     memcpy(all + len, title, n);
     all[len + n] = '\n';
@@ -823,6 +827,7 @@ autostyle_pass(int settle) {
   free(made);
   free(styled_list);
   if(!nfresh && !nback) return;
+  if(apply_must_wait(applied)) return;   /* (nothing marked yet: found again at the next look) */
 
   size_t bl = 0, ml = 0;
   uint32_t bw = 0, bh = 0, mw = 0, mh = 0;
@@ -873,11 +878,15 @@ autostyle_pass(int settle) {
   if(left) {
     char names[320];
     names_of((const char (*)[16])leftover, left, names, sizeof(names));
-    notify("ps5-theme: %s%s%s can't be styled on the console. Open the theme in the manager to style %s.", left > 1 ? "the icons of " : "",
+    notify("ps5-theme: %s%s%s can't be styled on the console.\nOpen the theme in the manager to style %s.", left > 1 ? "the icons of " : "",
            names, left > 1 ? "" : "'s icon", left > 1 ? "them" : "it");
   }
   if(!styled && !nback) return;
 
+  if(apply_must_wait(applied)) {   /* you changed the theme meanwhile: the icons made go on with your Save */
+    for(int i = 0; i < nback; i++) mark_list(&backed, back[i], 0);
+    return;
+  }
   char message[1024];
   autostyle_note(message, sizeof(message), (const char (*)[16])done, styled, (const char (*)[16])back, nback);
   apply_again(applied, message);
@@ -891,6 +900,7 @@ autostyle_thread(void *arg) {
   for(;;) {
     sleep((unsigned)(poll > 0 ? poll : AUTOSTYLE_POLL));
     autostyle_pass(settle);
+    gamebg_pass();
   }
   return NULL;
 }

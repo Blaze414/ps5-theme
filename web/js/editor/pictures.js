@@ -5,29 +5,38 @@
 /* Your image as RGBA pixels at w x h (fitted as chosen above the sections),
    transparent where it doesn't reach. */
 async function imageRgba(file, w, h) {
+  return fittedRgba(await openPicture(file), w, h);
+}
+async function openPicture(file) {
   const url = URL.createObjectURL(file);
-  let img;
-  try { img = await loadImage(url); } finally { URL.revokeObjectURL(url); }
+  try { return await loadImage(url); } finally { URL.revokeObjectURL(url); }
+}
+/* `img` as pixels; `place` moves the canvas before it is drawn (moving-icons.js). */
+function fittedRgba(img, w, h, place = null) {
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   const g = c.getContext("2d", { colorSpace: "srgb", willReadFrequently: true });
   g.imageSmoothingQuality = "high";
+  if (place) place(g);
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
   let dw = w, dh = h;
   if (state.fit !== "stretch") {
-    const sc = (state.fit === "cover" ? Math.max : Math.min)(w / img.naturalWidth, h / img.naturalHeight);
-    dw = img.naturalWidth * sc; dh = img.naturalHeight * sc;
+    const sc = (state.fit === "cover" ? Math.max : Math.min)(w / iw, h / ih);
+    dw = iw * sc; dh = ih * sc;
   }
   g.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
   return new Uint8Array(g.getImageData(0, 0, w, h).data.buffer);
 }
 
 /* Your image for one console picture, in exactly its format: a PNG written
-   like the console's (pngFormat), or the console's SVG with your image in
+   like the console's (pngFormat; bytes made already go in as they are), or the console's SVG with your image in
    it as a PNG at twice the SVG's size (at most 512 pixels). */
 async function pictureFromImage(file, stock, kind) {
+  if (file instanceof Uint8Array) return file;
   if (kind === "png") {
     const f = pngFormat(stock);
     if (!f || !f.writable) throw new Error("this picture's format can't be written");
+    if (pngFrames(stock)) return movingPicture(file, stock, "still");   /* every frame, or the console's own would show after yours */
     return encodePng(await imageRgba(file, f.w, f.h), f, zlibDeflate);
   }
   const text = new TextDecoder().decode(stock), end = svgRootEnd(text);
@@ -54,6 +63,32 @@ function rcoThemeCacheSet(key, value) {
 /* Whether the theme's copy of a file is at hand (rcoChanges then needs no download). */
 const rcoThemeReady = path => !state.files.has(path) || rcoThemeCache.has(`${state.editId}|${path}|${stamp}`);
 const rcoThemeReading = new Map();
+/* Whether two runs of bytes are the same, four at a time: a theme's interface file is 39 MB, and comparing it byte by
+   byte through a callback stopped a phone's browser for over 4 seconds. */
+function sameBytes(a, b) {
+  if (a.length !== b.length) return false;
+  let i = 0;
+  if (a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0) {
+    const n = a.length >> 2, x = new Uint32Array(a.buffer, a.byteOffset, n), y = new Uint32Array(b.buffer, b.byteOffset, n);
+    for (let k = 0; k < n; k++) if (x[k] !== y[k]) return false;
+    i = n * 4;
+  }
+  for (; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+const rcoFound = new WeakMap();   /* the theme's file, parsed -> a promise of what it changes, found once */
+async function rcoDiffer(r, t) {
+  const out = new Map(), theirs = new Map(t.files.map(f => [`${f.el}\t${f.attr}`, f]));
+  let since = performance.now();
+  for (const f of r.files) {
+    const k = `${f.el}\t${f.attr}`, o = theirs.get(k);
+    if (!o) continue;
+    const b = rcoData(t, o);
+    if (!sameBytes(rcoData(r, f), b)) out.set(k, b);
+    if (performance.now() - since > 30) { await sleep(0); since = performance.now(); }   /* the page's turn */
+  }
+  return out;
+}
 /* What theme `id` (its files: `files`; the one being edited unless said) changes in interface file `path`. */
 async function rcoChanges(path, id = state.editId, files = state.files) {
   const r = await rcoStock(path), out = new Map();
@@ -66,6 +101,7 @@ async function rcoChanges(path, id = state.editId, files = state.files) {
       const key = `theme:${path}`, url = `/api/theme/file?${q({ id, path })}&v=${stamp}`;
       rcoThemeReading.set(cacheKey, (async () => {
         loadProgress(key, 0);
+        await stoodStill();
         let res;
         try { res = await fetch(url); } catch (e) { throw new Error("the console could not be reached"); }
         const parsed = res.ok ? rcoParse(await readBytes(res, f => loadProgress(key, f))) : null;
@@ -77,14 +113,8 @@ async function rcoChanges(path, id = state.editId, files = state.files) {
     t = await rcoThemeReading.get(cacheKey);
   }
   if (!t) return out;
-  const theirs = new Map(t.files.map(f => [`${f.el}\t${f.attr}`, f]));
-  for (const f of r.files) {
-    const k = `${f.el}\t${f.attr}`, o = theirs.get(k);
-    if (!o) continue;
-    const a = rcoData(r, f), b = rcoData(t, o);
-    if (a.length !== b.length || a.some((v, i) => v !== b[i])) out.set(k, b);
-  }
-  return out;
+  if (!rcoFound.has(t)) rcoFound.set(t, rcoDiffer(r, t));
+  return new Map(await rcoFound.get(t));   /* (a copy: callers add their own changes to it) */
 }
 
 async function rcoSave(path, changes) {
@@ -120,7 +150,9 @@ function replacePicture(path, el, file) { return rcoQueued("Adding your picture"
 async function replacePictureNow(path, el, file) {
   const r = await rcoStock(path), pic = rcoPictures(r).find(p => p.el === el);
   if (!pic) return;
-  const p = progressToast(`Adding your picture as ${pic.id}…`);
+  const name = pic.files.length === 1 && pngFrames(rcoData(r, pic.files[0])) ? movingName(pic.id) : pic.id;
+  const p = progressToast(`Adding your picture as ${name}…`);
+  let ok = false;
   try {
     const changes = await rcoChanges(path);
     for (const f of pic.files) {
@@ -129,11 +161,13 @@ async function replacePictureNow(path, el, file) {
     }
     p.set(`Sending ${baseName(path)} to the console…`, 0.6);
     await rcoSave(path, changes);
-    p.done(`${pic.id} replaced and verified${pic.kind === "svg" ? " (a vector icon: your picture is drawn inside the console's own SVG)" : ""}. Apply the theme, then put the console in rest mode and wake it.`, "ok");
+    p.done(`${name} replaced and verified${pic.kind === "svg" ? " (a vector icon: your picture is drawn inside the console's own SVG)" : ""}. Apply the theme, then put the console in rest mode and wake it.`, "ok");
+    ok = true;
   } catch (e) {
-    p.done(`${pic.id}: ${e.message}`, "err");
+    p.done(`${name}: ${e.message}`, "err");
   }
   renderAspect(aspectById("interface"));
+  return ok;
 }
 
 function resetPicture(path, el) { return rcoQueued("Putting the console's picture back", () => resetPictureNow(path, el)); }

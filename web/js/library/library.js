@@ -256,22 +256,23 @@ function applyBlocked(t, inEditor = state.route === "edit") {
    when it is done, by their names. */
 async function applyTheme(id, styled = null, first = "") {
   const params = styled && styled.length ? { id, styled: styled.slice(0, 32).join(",") } : { id };
+  const before = state.status.results;
   try { await api("POST", "/api/apply", params); } catch (e) { return toast(first ? `${first} ${e.message}` : e.message, "err"); }
-  return followApply(id, first);
+  return followApply(id, first, before);
 }
 /* An apply under way, until the console says how it went. `first`: what started it, said before the rest ("Saved."
-   or "Changes discarded."): the plugin applies the chosen theme again so the console shows the theme as saved. */
-async function followApply(id, first = "") {
+   or "Changes discarded."): the plugin applies the chosen theme again so the console shows the theme as saved. `before`: how many outcomes the console had told of when it was
+   asked, so one that ends at once with the same words as the last is still seen. */
+async function followApply(id, first, before) {
   const name = (themeById(id) || { name: id }).name, pre = first ? `${first} ` : "";
   const label = id === "none" ? "Removing the theme" : first ? `${pre}Applying ${name} again` : `Applying ${name}`;
   const p = progressToast(`${label}…`);
   p.el.dataset.apply = "1";   /* on the library, its banner shows the same progress: the message steps aside there */
   const want = id === "none" ? "" : id;
-  const before = state.status.result;
   let seen = false, lastKey = "", lastChange = Date.now();
   /* As long as the console reports progress: a large theme can take minutes. It gives up only after 3 minutes
      without any change (the console out of reach, or the plugin stopped). */
-  for (let i = 0; Date.now() - lastChange < 180000; i++) {
+  while (Date.now() - lastChange < 180000) {
     await sleep(750);
     if (!await refreshStatus()) continue;
     const s = state.status;
@@ -283,8 +284,8 @@ async function followApply(id, first = "") {
       p.set(pr ? `${label}\n${pr.text}… ${pr.percent}%` : `${label}…`, pr ? pr.percent / 100 : 0);
       continue;
     }
-    const settled = s.applied === want && (seen || i > 1 || want === "");
-    const failed = want && s.applied !== want && (seen || (s.result !== before && i > 1));
+    const settled = s.applied === want && (seen || s.results !== before);
+    const failed = want && s.applied !== want && (seen || s.results !== before);
     if (settled || failed) {
       const clean = settled && !/partly/.test(s.result), parts = clean && want && applyResultParts(s.result);
       p.done(pre + (parts ? `${parts.said}\n${APPLY_WAIT_NOTE}` : s.result || (settled ? "Done." : "Not applied.")), clean ? "ok" : settled ? "" : "err");

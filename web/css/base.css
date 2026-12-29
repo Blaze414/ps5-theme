@@ -51,8 +51,7 @@ main.wrap { padding-top: 28px; padding-bottom: 96px; }
 /* Top bar */
 header {
   position: sticky; top: 0; z-index: 10;
-  background: linear-gradient(rgba(6, 9, 17, .94), rgba(6, 9, 17, .78));
-  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  background: rgb(6, 9, 17);
 }
 .bar { display: flex; align-items: center; gap: 16px; min-height: 72px; padding: 10px 0; }
 .brand { display: flex; align-items: center; min-height: 44px; gap: 12px; font-size: 1.125rem; font-weight: 500; text-decoration: none; border-radius: 12px; padding: 4px 8px 4px 4px; margin-left: -4px; }

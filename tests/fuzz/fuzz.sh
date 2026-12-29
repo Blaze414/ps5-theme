@@ -4,7 +4,7 @@
 seconds=${FUZZ_SECONDS:-60}
 mkdir -p /out
 status=0
-for t in ${FUZZ_TARGETS:-zstd texture preview tex-encode at9 wav image json svg png png-pixels rco rco-data rco-icon font}; do
+for t in ${FUZZ_TARGETS:-zstd texture preview tex-encode at9 wav image picture video svg png png-pixels rco rco-data rco-icon font}; do
   mkdir -p /corpus/$t
   # the new targets start from their neighbours' seeds: textures, and whole interface files
   [ $t = preview ] && cp -n /corpus/texture/* /corpus/preview/ 2>/dev/null

@@ -55,7 +55,7 @@ keeps on the console, and what happens when something fails. For contributors; t
     `access.c` decides who may ask anything; `api_*.c` answer, one file per area; `store.c` keeps themes' folders
     and the copy Discard puts back; `upload.c` receives files.
   - Everywhere: `fsguard.c` makes every write; `prefs.c` keeps the settings that aren't a theme's; `policy.c`,
-    `svg.c`, `rco.c`, `texture.c`, `atrac9.c`, `font.c` and `png.c` check what arrives.
+    `svg.c`, `rco.c`, `texture.c`, `atrac9.c`, `font.c`, `video.c`, `jpeg.c` and `png.c` check what arrives.
 - **The stop tool** (`tools/stop/`) asks a running copy to stop and leave its theme, over the web port, or by a
   signal when that doesn't answer.
 - **The Themes App** (`app/`) is a remote control on the console itself, over the same API from `127.0.0.1`: see
@@ -67,15 +67,17 @@ Which file does what is in [Building](building.md#project-layout).
 
 | Thread | Started in | Does |
 |---|---|---|
-| main (theme engine) | `main()` | applies themes, covers new sandbox views (the watcher), takes a theme down if an app keeps crashing with it, looks for updates, hands over, stops |
+| main (theme engine) | `main()` | applies themes, covers new sandbox views (the watcher), takes a theme down if an app keeps crashing with it, leaves one off after the console went down with it (`session.c`), looks for updates, hands over, stops |
 | web listener | `web_server_thread` (`http.c`) | accepts connections, queues them (32), answers `503 busy` when full; listens again if rest mode breaks the socket |
-| web workers (4) | `start_workers` | read a request, route it, answer; uploads, settings, Save/Discard, the status |
+| web workers (8) | `start_workers` | read a request, route it, answer; uploads, settings, Save/Discard, the status |
 | ShellUI guard | `shellui_guard` (`shellui.c`) | finds the home screen's process, watches it exit, takes the theme's overlays out of its sandbox at once |
-| icon styler | `autostyle_thread` | notices games installed later, styles their icons once the install settles, asks for a quiet re-apply |
+| icon styler | `autostyle_thread` | notices games installed later, styles their icons and gives them the theme's one background (`gamebg.c`) once the install settles, asks for a quiet re-apply |
 | tile installer | `tile_thread` | looks for ShadowMountPlus (waits up to 3 minutes when it is installed but not running); with it, installs the Themes App once (tries again every 30 minutes, offline); without it, or while the app isn't there, registers the Themes tile; then ends |
 
 The crash handler (`src/crash.c`) runs on whichever thread faults, on its own stack, using only system calls and
-static memory.
+static memory. Whole textures, interface files and decoded pictures (8 to 40 MB
+each) are mapped and unmapped by `big_alloc` and `big_free` (`texture.c`, since 2.22), so that memory goes back to the
+console at once: from `malloc` it stayed with the web worker that used it (178 MB after heavy use of the Linux test build, 11 MB with this).
 
 ## What it keeps on the console
 
@@ -85,7 +87,7 @@ them, and the Themes App's folder in `/data/homebrew`, for its first install and
 
 | Path | What | Written by |
 |---|---|---|
-| `themes/<id>/` | a theme: `theme.ini`, `files/<system path>`, music, `choices.json`, `icon-style/`, kept originals | web workers, styler (under the themes lock) |
+| `themes/<id>/` | a theme: `theme.ini`, `files/<system path>`, music, `choices.json`, `icon-style/`, `game-background/` (one texture per size, for every game), kept originals | web workers, styler (under the themes lock) |
 | `snapshots/<id>/` | the theme as it was at its last save, for Discard | web workers |
 | `incoming/` | uploads being received; emptied at each start | web workers, styler |
 | `stock/<firmware>/<path>` | a verified copy of each system folder a theme touches, per firmware; `.complete/<path>.ok` marks a whole one, `.ok.fp` holds a game folder's fingerprint | main |
@@ -93,11 +95,13 @@ them, and the Themes App's folder in `/data/homebrew`, for its first install and
 | `mounts` | one line per overlay mounted: mount point, source, system folder; appended as each goes on | main |
 | `live`, `spare` | the applied theme's stage folders and their fingerprints; the previous theme's, kept to switch back | main |
 | `active` | the theme chosen ("none" for the console's own look) | web workers |
+| `session` | how this copy's time on the console is going, in one line: `running`, `applying`, `closing` or `stopped`, and whether the system has been seen warning before it closes the home screen (since 2.23) | main, ShellUI guard (its own lock) |
+| `held` | the theme left off after a crash, and why, until you choose one | main; removed by web workers |
 | `checked` | remembered results of the file checks, by each file's identity | any thread (its own lock) |
 | `update/` | a newer `ps5-theme.elf` or `.plugin` to take over | you |
 | `versions/<seal>.elf` | the build being updated to, or running, as it was checked | main |
 | `update-trial` | the update that hasn't proved itself yet: its seal, and `sent` or `started` | main |
-| `logs/` | `log.txt` (rotated at 512 KB), crash reports | any thread (its own lock) |
+| `logs/` | `log.txt` (rotated at 512 KB), crash reports: the plugin's own, and the log up to the console going down | any thread (its own lock) |
 | `dump/` | the mount table and asset listings, for diagnosing | main, web workers |
 | `instance.lock`, `pid` | one running copy at a time, and how another program finds it | main |
 | `access` | who may open the manager (`mode=paired`, `network` or `console`) | web workers |
@@ -114,7 +118,8 @@ size, time) stand for its content; a theme's file is staged only if it is the ve
 ## Starting, running, handing over, stopping
 
 **Start** (`main()`): privileges; the write guard; the log; take the instance lock, or, with a copy already running,
-ask it to hand over if this one is newer, and exit if not; record the pid; empty `incoming/`; put back a theme a Discard left aside; start the
+ask it to hand over if this one is newer, and exit if not; record the pid; read how the last session ended, and leave the theme off if the console went down with it (see
+[After a crash](how-it-works.md#after-a-crash-of-the-console)); empty `incoming/`; put back a theme a Discard left aside; start the
 ShellUI guard and let it look once; start the web server, the styler and the tile; then the main loop. The first pass
 puts the chosen theme back, carrying on with a previous copy's overlays when they are all there and the same.
 
@@ -174,8 +179,9 @@ See [How it works](how-it-works.md#reaching-the-home-screen-through-its-sandbox-
 |---|---|---|
 | `themes_mutex` (`themes_lock()`) | mutex | a theme's files and folders: every write, an apply, Save, Discard, Duplicate, the styler's placing |
 | `swap_lock` | rwlock | a theme's folder being moved aside and back (Discard writes it); the status and short reads of a theme read it |
-| `state_lock` | mutex | the applying/applied/progress fields of the status, the quiet-apply note |
+| `state_lock` | mutex | the applying/applied/progress/result fields of the status, read together (`apply_state()`), and the quiet-apply note. A theme being taken off stays `applied`, with progress, until it is off; `results` counts the outcomes, so the page notices one in the same words as the last |
 | `access_lock` | mutex | who may open the manager, the allowed devices, the code being shown (`access.c`); `devices` is written while it is held, and nothing is taken inside it but the log's own lock |
+| `overlay_change` (`overlays_lock()`) | mutex | the mount table between a look at it and the change made because of it (`running.c`): without it, two threads taking the same overlay out also took out the system's own view under it. Taken inside `themes_lock`; a crash waits for it a second at most |
 | `walks_lock`, `checked_lock`, `queue_lock`, `log_lock`, `seen_lock`, `awaiting_lock`, `dead_lock` | mutex | one cache or queue each, held briefly, nothing taken inside |
 
 The order: `themes_lock` before `swap_lock`. No request that only reads takes `themes_lock` (checked by walking the

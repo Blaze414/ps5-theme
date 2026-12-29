@@ -38,6 +38,7 @@
 #include "mounts.h"
 #include "platform.h"
 #include "running.h"
+#include "session.h"
 
 static atomic_int shellui_seen;     /* found at least once (for the apply's hints) */
 /* The ShellUI sandbox whose process the guard is watching (/mnt/sandbox/NPXS40087_<n>), -1 when none. Nothing of
@@ -46,6 +47,8 @@ static atomic_int watched_box = -1;
 static atomic_int guard_hunting;    /* ShellUI exited moments ago: its successor is looked for, and covered, at once */
 static atomic_int shellui_between;  /* from ShellUI's exit until the next one is watched: no sandbox is touched */
 static atomic_int rest_over;        /* the console woke from rest mode and has settled (shellui_rest_over) */
+static atomic_uint lost;           /* home screens that closed with no warning from the system: crashes */
+static atomic_int releasing;       /* the guard is taking ours out of a sandbox that closed */
 static atomic_int home_closing;     /* the system began closing the watched one: nothing goes into its /user views */
 static atomic_llong young_until;    /* a home screen there before this copy, in the first minutes after boot: pictures only (now_ms) */
 static atomic_llong starting_until; /* games' pictures and fonts may go into the watched one until then (now_ms) */
@@ -526,7 +529,7 @@ look_at_left(void) {
    for a report. */
 static void
 say_no_restart(int inst, long long secs) {
-  char box[40], user[64];
+  char box[40] = "", user[64];
   static char left[MAX_RECORDS][1024];   /* guard thread only */
   struct stat st;
   int ours = shellui_box(inst, box, sizeof(box)) ? plat_our_mounts(BASE_DIR "/", box, left, MAX_RECORDS) : -1;
@@ -562,6 +565,7 @@ crash_release(void) {
     p = end + 1;
   }
   atomic_store(&watched_box, -1);   /* and nothing more goes in */
+  overlays_lock_crashed();
   for(int i = n - 1; i >= 0; i--) if(plat_is_our_mount(ons[i], BASE_DIR "/")) plat_unmount_once(ons[i]);
 }
 
@@ -640,6 +644,7 @@ shellui_guard(void *arg) {
         else if(!clear_since) clear_since = now_ms();
         else if(now_ms() - clear_since >= shellui_called_off_ms) called_off(), clear_since = 0;
         closing = now_closing;
+        session_closing(now_closing || atomic_load(&home_closing));   /* (after ours are out: that can't wait) */
         int power = resting ? plat_power_state() : 0;
         if(resting && power != PLAT_AWAKE) {
           if(!slept) log_msg("the console is in rest mode (power state %d)", power);
@@ -670,12 +675,16 @@ shellui_guard(void *arg) {
     if(up_wall > up) up = up_wall;
     if(up >= shellui_up_ms) atomic_fetch_add(&up_exits, 1);   /* before its successor's sandbox can be seen */
     crumb(CRUMB_GUARD, "taking overlays out of ShellUI's sandbox");
+    atomic_store(&releasing, 1);
     release_sandbox(pid, inst, began, up);
+    atomic_store(&releasing, 0);
     released = pid;
     released_start = start;
     last_inst = inst;
     after_exit = 1;
     exited = mono_seconds();
+    /* Only where the system is known to warn: elsewhere every rest would count. */
+    if(!atomic_load(&home_closing) && session_warned()) atomic_fetch_add(&lost, 1);
     atomic_store(&guard_hunting, 1);
   }
   return NULL;
@@ -691,6 +700,7 @@ int shellui_hunting(void)        { return atomic_load(&guard_hunting); }
 int shellui_records_stale(void)  { return atomic_exchange(&records_stale, 0); }
 int shellui_replan_due(void)     { return atomic_exchange(&replan_now, 0); }
 int shellui_replan_pending(void) { return atomic_load(&replan_now); }
-int shellui_closing(void)        { return atomic_load(&home_closing); }
+int shellui_closing(void)        { return atomic_load(&home_closing) || atomic_load(&releasing); }
 int shellui_rest_over(void)      { return atomic_exchange(&rest_over, 0); }
 unsigned shellui_up_exits(void)  { return atomic_load(&up_exits); }
+unsigned shellui_lost(void)      { return atomic_load(&lost); }

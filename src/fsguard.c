@@ -887,6 +887,16 @@ fs_write_file(const char *path, const void *data, size_t len) {
   return failed ? -1 : 0;
 }
 
+/* The name as well as the content, where the console's storage can: it may go down a second from now. */
+int
+fs_write_synced(const char *path, const void *data, size_t len) {
+  if(fs_write_file(path, data, len)) return -1;
+  int dir = open(BASE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if(dir < 0 || fsync(dir)) log_msg("the folder of %s could not be synced: %s", path, strerror(errno));
+  if(dir >= 0) close(dir);
+  return 0;
+}
+
 
 int
 fs_crc32_file(const char *path, uint32_t *crc, uint64_t *size) {

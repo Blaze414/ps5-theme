@@ -16,6 +16,7 @@ function rcoStock(path) {
     const key = `stock:${path}`;
     rcoReading.set(path, (async () => {
       loadProgress(key, 0);
+      await stoodStill();
       let res;
       try { res = await fetch(`/api/asset?${q({ path })}`); } catch (e) { throw new Error("the console could not be reached"); }
       if (!res.ok) throw new Error(`cannot read ${baseName(path)} from the console`);

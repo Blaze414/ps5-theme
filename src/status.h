@@ -14,15 +14,27 @@ void themes_lock(void);
 void themes_unlock(void);
 
 int  applied_theme(char *out, size_t size);
-int  applying_theme(char *out, size_t size);
-int  apply_progress(char *text, size_t size);   /* percent, or -1 when idle */
-void last_result(char *out, size_t size);
+int  applying_theme(char *out, size_t size);    /* 1 too while one is taken off ("" then) */
+
+/* All of it as it was at one moment, for the page and the app: read one by one, an apply ending in between looks
+   like one that failed. */
+typedef struct {
+  char applied[128], applying[128];
+  int  percent;              /* -1 when idle; not while a theme is taken off, though `applying` is "" */
+  char step[128];
+  int  results;              /* how many outcomes there have been: the same words twice are two */
+  char result[RESULT_MAX];
+} apply_state_t;
+void apply_state(apply_state_t *s);
 
 void read_active(char *out, size_t size);       /* the chosen theme, "none" for the console's own look */
 int  write_active(const char *name);
 /* Apply the chosen theme again if it is still `expect`, said on the console once it is done with `note` (a line, or
    several), not step by step: for icons styled by themselves while a game may be open. -1 if another is chosen. */
 int  reapply_quietly(const char *expect, const char *note);
+/* 1 while an apply the plugin starts by itself has to wait: theme `id` has changes you haven't saved, which it would
+   show, or an apply is asked for or under way. Ask again at the next look; not with themes_lock held. */
+int  apply_must_wait(const char *id);
 
 /* The main thread's side of an apply. */
 int  status_take_request(void);                       /* 1 once for each apply asked for since */

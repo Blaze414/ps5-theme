@@ -19,7 +19,10 @@ file, every table in bounds and none listed twice, the tables every font
 needs (`cmap`, `head`, `hhea`, `hmtx`, `maxp`, `name`, `OS/2`, `post`) and its
 outlines (`glyf` and `loca`, or `CFF `), with the glyph count, metrics and
 glyph index tables agreeing, and a Unicode character map covering the
-printable ASCII characters, so text doesn't come out with gaps. Collections
+printable ASCII characters, so text doesn't come out with gaps. Since 2.18 it also goes through the
+outlines: every TrueType glyph's points, flags and parts inside its own data
+(and no glyph made of itself, or of too many others), and a CFF table's names,
+glyphs, subroutines and private parts inside the table. Collections
 (`.ttc`) and WOFF files are refused. The console's own SST, Arabic and Thai
 fonts pass the check, and so do common Latin fonts; symbol fonts and
 single-script fonts without Latin punctuation don't.

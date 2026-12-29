@@ -37,6 +37,18 @@ dump_listing(const char *dir, FILE *out, int depth) {
   closedir(d);
 }
 
+/* A listing written whole: put in place; cut short (a full disk): not kept. 0 when it is there. */
+static int
+finish_dump(FILE *f, const char *tmp, const char *path) {
+  int bad = ferror(f);
+  if(fclose(f) || bad) {
+    fs_unlink(tmp);
+    log_err("could not write %s", path);
+    return -1;
+  }
+  return fs_rename(tmp, path);
+}
+
 /* Diagnostic: the home screen's own files (ShellUI, VSH assets). Read-only
    listing of names and sizes, to find what draws the wallpaper and icons. */
 void
@@ -51,8 +63,7 @@ dump_shell_files(void) {
     return;
   }
   for(size_t i = 0; i < sizeof(roots) / sizeof(*roots); i++) dump_listing(roots[i], f, 0);
-  fclose(f);
-  fs_rename(tmp, DUMP_DIR "/shell-files.txt");
+  finish_dump(f, tmp, DUMP_DIR "/shell-files.txt");
 }
 
 /* Runs before any theme is mounted, so it lists stock files. */
@@ -81,9 +92,7 @@ dump_assets_once(void) {
       dump_listing(root, f, 0);   /* titles, fonts and /system/vsh_asset are listed live */
     }
   }
-  fclose(f);
-  fs_rename(tmp, path);
-  log_msg("wrote asset listing to %s", path);
+  if(!finish_dump(f, tmp, path)) log_msg("wrote asset listing to %s", path);
 }
 
 /* The console's mount table, for diagnosing where the system reads from. */
@@ -102,7 +111,5 @@ dump_mount_table(void) {
   int n = relevant_views(views, MAX_VIEWS);
   fprintf(f, "\n# %d view(s) of themable folders; overlays are mirrored into each:\n", n);
   for(int i = 0; i < n; i++) fprintf(f, "# %s -> %s\n", views[i].from, views[i].on);
-  fclose(f);
-  fs_rename(tmp, DUMP_DIR "/mounts.txt");
-  log_msg("mount table: %d view(s) of themable folders, written to %s/mounts.txt", n, DUMP_DIR);
+  if(!finish_dump(f, tmp, DUMP_DIR "/mounts.txt")) log_msg("mount table: %d view(s) of themable folders, written to %s/mounts.txt", n, DUMP_DIR);
 }

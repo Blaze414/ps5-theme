@@ -9,6 +9,7 @@ const HOME_MUSIC = "/system_ex/vsh_asset/bgm_home.at9";  /* the console's home s
 const MUSIC_RATE = 48000;                                 /* a theme keeps its music source at this rate */
 const MUSIC_SOURCE_MAX_BYTES = 128 * 1048576 - 1024;      /* the plugin's limit for that WAV */
 const BG_RE = /(^|[\/_.\-])(bg|bgs|background|backgrounds|wallpaper|wallpapers|backdrop|home_?bg)([\/_.\-@]|$)/i;
+const ANIM_RE = /\/(AstroEmoji_|anim_|Animation_)[^\/]*\.png$/;   /* the console's animated PNGs (7 on 13.42) */
 const ICON_RE = /(^|[\/_.\-])(icon|icons|ico|glyph|glyphs|logo|logos|badge|badges|symbol|symbols)([\/_.\-@]|$)|\/ic_[^\/]*$/i;
 
 const state = {
@@ -67,6 +68,14 @@ class LimitedCache {
     }
     return this.map.get(key);
   }
+}
+
+/* Once the page has stood still for a moment: moving quickly through the parts of a theme must not start reading
+   tens of MB for each one passed, which the part you stop at would then wait behind. */
+let movedAt = 0;
+addEventListener("hashchange", () => { movedAt = Date.now(); });
+async function stoodStill() {
+  for (let left; (left = movedAt + 300 - Date.now()) > 0;) await sleep(left);
 }
 
 const $ = (sel, root = document) => root.querySelector(sel);

@@ -249,9 +249,9 @@ run(void) {
   close(lock);
   if(out) log_msg("took %d overlay(s) of games' and apps' pictures out", out);
   if(font) {   /* (a copy ended outright: etaHEN's Stop, or one before 1.97) */
-    say("ps5-theme-stop: the theme's font is still in the home screen. Restart the console before starting ps5-theme again.");
+    say("ps5-theme-stop: the theme's font is still in the home screen.\nRestart the console before starting ps5-theme again.");
   } else if(stuck) {
-    say("ps5-theme-stop: %d game picture(s) are still in use. Start ps5-theme again before rest mode.", stuck);
+    say("ps5-theme-stop: %d game picture(s) are still in use.\nStart ps5-theme again before rest mode.", stuck);
   } else if(pid <= 0 && !asked) {
     done("PS5 Themes isn't running", "Start it to open the manager.");
   } else {

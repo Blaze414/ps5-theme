@@ -2,3 +2,5 @@ build/
 *.elf
 *.plugin
 .git/
+app/out/
+.claude/

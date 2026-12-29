@@ -2,7 +2,8 @@
 #ifndef PS5_THEME_CRASH_H
 #define PS5_THEME_CRASH_H
 
-#define WEB_WORKERS 4   /* the web server's threads, each with its own breadcrumb slot */
+#define WEB_WORKERS 8   /* the web server's threads, each with its own breadcrumb slot: more than the 6 connections a
+                          browser opens, so one page reading its pictures can't keep everyone else waiting */
 enum { CRUMB_MAIN = 0, CRUMB_LISTEN, CRUMB_TILE, CRUMB_GUARD, CRUMB_WEB, CRUMB_COUNT = CRUMB_WEB + WEB_WORKERS };
 
 void crash_install(void);

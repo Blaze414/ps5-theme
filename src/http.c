@@ -320,7 +320,7 @@ open_served(const char *path) {
 }
 
 void
-respond_file(request_t *req, const char *path) {
+respond_file_kept(request_t *req, const char *path, int seconds) {
   struct stat st;
   int fd = req->fd;
   int in = open_served(path);
@@ -348,12 +348,13 @@ respond_file(request_t *req, const char *path) {
     close(in);
     return respond_not_modified(fd, etag);
   }
-  char head[384];
+  char head[384], cache[48] = "no-cache";
+  if(seconds) snprintf(cache, sizeof(cache), "private, max-age=%d", seconds);
   int n = snprintf(head, sizeof(head),
                    "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %lld\r\n"
-                   "Cache-Control: no-cache\r\nETag: %s\r\nX-Content-Type-Options: nosniff\r\n"
+                   "Cache-Control: %s\r\nETag: %s\r\nX-Content-Type-Options: nosniff\r\n"
                    "Connection: close\r\n\r\n",
-                   content_type(path), (long long)st.st_size, etag);
+                   content_type(path), (long long)st.st_size, cache, etag);
   if(!send_all(fd, head, n)) {
     for(;;) {
       ssize_t r = read(in, req->io, IO_CHUNK);
@@ -362,6 +363,11 @@ respond_file(request_t *req, const char *path) {
     }
   }
   close(in);
+}
+
+void
+respond_file(request_t *req, const char *path) {
+  respond_file_kept(req, path, 0);
 }
 
 static int
@@ -411,8 +417,10 @@ get_param(const char *query, const char *key, char *out, size_t size) {
 int
 int_param(const char *query, const char *key, int lo, int hi, int *out, int *present) {
   char v[16], *end = NULL;
-  *present = !get_param(query, key, v, sizeof(v)) && v[0];
+  int rc = get_param(query, key, v, sizeof(v));
+  *present = rc == -2 || (!rc && v[0]);
   if(!*present) return 0;
+  if(rc) return -1;   /* (too long for a number: refused, never as if it weren't there) */
   long n = strtol(v, &end, 10);
   if(*end || n < lo || n > hi) return -1;
   *out = (int)n;

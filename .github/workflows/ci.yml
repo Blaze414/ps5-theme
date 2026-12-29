@@ -1,4 +1,5 @@
-# Every push to main and every pull request: the end-to-end tests (with real
+# Every push to main and every pull request: the unit tests of every module (and of the page) under AddressSanitizer
+# and ThreadSanitizer, the end-to-end tests (with real
 # mounts, with mounts emulated, and under ThreadSanitizer), the write guard
 # raced by a thread swapping folders for links, the codec
 # cross-checks, a short fuzz of every parser, the PS5 build (which fails if the
@@ -21,6 +22,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  unit:
+    name: Unit tests (${{ matrix.kind }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [asan, tsan, web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fewer random address bits, which ThreadSanitizer needs
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+      - run: tests/unit/run.sh ${{ matrix.kind }}
+
   tests:
     name: End-to-end tests (${{ matrix.mode }})
     runs-on: ubuntu-24.04

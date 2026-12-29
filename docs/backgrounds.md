@@ -89,7 +89,8 @@ background is shown, with a switch. On 13.42:
 - **A picture for the home screen.** Its backgrounds are pictures on 13.42,
   so a video can't go there. A video goes only to backgrounds that are
   videos: the Welcome hub's own (switch on **Welcome tab backgrounds**). It
-  goes in as it is, without converting, so use an MP4 like the console's;
+  goes in as it is, without converting, so use an ordinary H.264 MP4 like the
+  console's (since 2.18 anything else is refused);
   this hasn't been tried on a console yet. With no video background in the
   areas switched on, dropping a video says so.
 - **A browser with canvas and `BigInt`** (current Chrome, Edge, Firefox or

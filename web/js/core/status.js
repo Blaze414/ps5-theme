@@ -55,7 +55,7 @@ function namesOf(titles) {
 }
 function pageBusy() {
   const a = document.activeElement;
-  return writing > 0 || styling || !!following || !!autoRun || progressStack.length > 0 || !!state.trim || !!state.creating || !!state.mix ||
+  return writing > 0 || styling || !!following || !!autoRun || !!gameBgRun || progressStack.length > 0 || !!state.trim || !!state.creating || !!state.mix ||
     !!document.querySelector(".pv-overlay") ||
     !!(a && (/^(SELECT|TEXTAREA)$/.test(a.tagName) || (a.tagName === "INPUT" && /^(text|search|number|email|url|tel|password)$/.test(a.type))));   /* typing */
 }
@@ -78,7 +78,7 @@ async function followConsole({ force = false, act = true, now = false } = {}) {
     const was = new Set(titleGroups().map(g => g.title));
     const madeWas = new Set(styleMadeByPlugin.id === id ? styleMadeByPlugin.titles : []);
     await loadAssets(true);
-    if (id) await Promise.all([loadThemeFiles(id), loadPluginStyled(id)]);
+    if (id) await Promise.all([loadThemeFiles(id), loadPluginStyled(id), loadGameBg(id)]);
     const here = state.route === "edit" && state.editId === id;
     const after = titleGroups().map(g => g.title), added = after.filter(t => !was.has(t)), gone = [...was].filter(t => !after.includes(t));
     const byConsole = here ? styleMadeByPlugin.titles.filter(t => !madeWas.has(t)) : [];
@@ -94,7 +94,7 @@ async function followConsole({ force = false, act = true, now = false } = {}) {
        within a minute: left to it (both at once would apply the theme twice); this page follows when it has. */
     if (settledOnly && state.status.applied === id && styleMadeByPlugin.auto && styleMadeByPlugin.template) act = false;
   } finally { following = null; finish(); }
-  if (act && state.route === "edit") await autoStyleIcons();
+  if (act && state.route === "edit") { await autoStyleIcons(); await autoGameBg(); }
 }
 /* Before the icons are styled or the style removed: the console's titles and the style's record as they are now. */
 async function catchUp() {
@@ -121,6 +121,7 @@ async function pollConsole(tick) {
    again), then the copy kept for Discard is let go. The plugin applies the chosen theme again if the console shows
    other files: `reapplied`. */
 async function saveWork(id, name, p) {
+  await gameBgCatchUp(id);
   p.wait("Keeping your last choice on the console…");
   await choicesWork;
   p.wait(`Saving ${name}: letting go of the copy kept for Discard…`);
@@ -133,12 +134,13 @@ async function applyPressed(id) {
   const t = themeById(id);
   if (!t || !t.unsaved) return applyTheme(id);
   const p = laterProgress(`Saving ${t.name}…`);
+  const before = state.status.results;
   let r;
   try { r = await saveWork(id, t.name, p); }
   catch (e) { return p.done(`Not applied: the changes could not be saved. ${e.message}`, "err"); }
   p.done();
   await refreshStatus();
-  if (r && r.reapplied) return followApply(id, "Saved.");
+  if (r && r.reapplied) return followApply(id, "Saved.", before);
   return applyTheme(id, null, "Saved.");
 }
 
@@ -148,7 +150,7 @@ const applyLabel = (t, on) => t.unsaved ? "Save and apply" : on ? "Apply again" 
 async function saveTheme(id, btn = null) {
   const t = themeById(id), name = t ? t.name : id;
   if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
-  const p = laterProgress(`Saving ${name}…`);
+  const p = laterProgress(`Saving ${name}…`), before = state.status.results;
   let r;
   try {
     r = await saveWork(id, name, p);
@@ -162,7 +164,7 @@ async function saveTheme(id, btn = null) {
   if (r && r.empty) return p.done("Saved. It's empty now, so the console keeps showing it as it was until you choose No theme.", "warn");
   if (!r || !r.reapplied) return p.done("Saved.", "ok");
   p.done();
-  await followApply(id, "Saved.");
+  await followApply(id, "Saved.", before);
 }
 
 let discardArmed = 0;
@@ -177,7 +179,7 @@ async function discardTheme(id, btn) {
   discardArmed = 0;
   btn.disabled = true;
   btn.textContent = "Discarding…";
-  const p = laterProgress("Discarding your changes…");
+  const p = laterProgress("Discarding your changes…"), before = state.status.results;
   let r;
   try {
     p.wait("Keeping your last choice on the console…");
@@ -195,7 +197,7 @@ async function discardTheme(id, btn) {
   if (!r.reapplied) p.done("Changes discarded.", "ok");
   else p.done();
   if (state.route === "edit" && state.editId === id) renderEditor();
-  if (r.reapplied) await followApply(id, "Changes discarded.");
+  if (r.reapplied) await followApply(id, "Changes discarded.", before);
 }
 
 function resultBanner() {
@@ -207,10 +209,17 @@ function resultBanner() {
       `<div class="progress" style="margin-top:10px"><i style="width:${pr ? pr.percent : 0}%"></i></div>` +
       `<span class="muted" style="font-size:.875rem">The home screen can show the console's own look for a moment while it switches.</span></div>`;
   }
+  /* Left off after a crash (the console says why): put back only when you say so */
+  if (s.held) {
+    const { name } = themeById(s.held.id) || { name: s.held.id };
+    return `<div class="banner warn" role="status">${esc(s.held.why)} What led up to it is in Settings, under Log.` +
+      `<div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn primary sm" data-act="apply" data-id="${esc(s.held.id)}">Put ${esc(name)} back</button>` +
+      `<button class="btn sm" data-act="apply" data-id="none">Keep it off</button></div></div>`;
+  }
   const r = s.result;
   if (!r || (!s.applied && /^No theme:/.test(r))) return "";   /* the No theme card says it */
   const kind = /could not|not applied|is for firmware|Invalid|Could not/.test(r) ? "err"
-    : /partly|skipped/.test(r) ? "warn" : "ok";
+    : /partly|skipped|taken down/.test(r) ? "warn" : "ok";
   /* Applied: its message said so; what is left to do to see all of it stays here */
   const parts = kind === "ok" && applyResultParts(r);
   if (parts) return parts.rest ? `<div class="banner" role="status">${esc(parts.rest)}</div>` : "";
@@ -226,10 +235,12 @@ function applyResultParts(r) {
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   /* (Activity and Access were pages of their own until 1.81: their old addresses still lead there) */
-  const old = { activity: "log", access: "devices" }[parts[0]];
+  const old = parts[0] === "activity" ? "log" : parts[0] === "access" ? "devices" : "";
   state.route = old ? "settings" : ["library", "edit", "settings"].includes(parts[0]) ? parts[0] : "library";
   state.settingsPart = old || (state.route === "settings" && SETTINGS.some(x => x[0] === parts[1]) ? parts[1] : "");
-  if (state.route === "edit") state.editId = decodeURIComponent(parts[1] || "") || state.editId;
+  if (state.route === "edit") {
+    try { state.editId = decodeURIComponent(parts[1] || "") || state.editId; } catch (e) { /* an address cut short: the theme that was open */ }
+  }
   /* New theme is a screen of its own (#/library/new): opened at that address, closed when the page goes anywhere else. */
   const creatingHere = state.route === "library" && parts[1] === "new";
   if (creatingHere && !state.creating) state.creating = { mode: "empty", name: "", copyOf: "", anyFw: false };

@@ -25,6 +25,7 @@ const MIX_PARTS = [
   { id: "shapes", label: "Corner shapes", rco: "shape", sections: ["interface"] },
   { id: "tiles", label: "Home screen tiles", aspects: ["tiles"], by: "tile" },
   { id: "titles", label: "Games and apps", aspects: ["titles"], by: "title" },
+  { id: "gamebg", label: "Background behind games and apps", gamebg: true },
   { id: "other", label: "Animations, video, textures and other images", aspects: ["animations", "video", "textures", "images"], by: "group" },
 ];
 /* Where a file goes when more than one section would list it: the more particular first. */
@@ -78,6 +79,7 @@ async function mixThemeInfo(t) {
     else if (part) (info.parts[part] = info.parts[part] || []).push(f.path);
     else info.left++;
   }
+  info.gameBg = await readGameBg(t.id);
   if (t.music) info.slots = [...new Set(t.musicSequence && t.musicSequence.length ? t.musicSequence : [1])];
   return info;
 }
@@ -87,6 +89,7 @@ async function mixThemeInfo(t) {
 function mixHas(info, part) {
   if (part.music) return info.home || info.slots.length > 0;
   if (part.rco) return info.rco.length > 0;
+  if (part.gamebg) return info.gameBg.sizes.length > 0;
   return (info.parts[part.id] || []).length > 0;
 }
 
@@ -210,6 +213,11 @@ function mixChosen() {
 function mixThumb(part, tid, paths) {
   const t = tid && themeById(tid), info = tid && state.mix.themes.get(tid);
   if (part.music) return `<div class="pick-art">${GLYPH.music}${t && t.music ? `<span class="time">${esc(fmtTime(t.music))}</span>` : ""}</div>`;
+  if (part.gamebg && tid && info.gameBg.picture) return `<div class="pick-art"><img loading="lazy" alt="" src="${esc(gameBgPictureUrl(tid))}"></div>`;
+  if (part.gamebg && tid && state.mix.picks.background) {   /* "the theme's background" is the mix's own */
+    const from = state.mix.picks.background;
+    return mixThumb(mixPartById("background"), from, state.mix.themes.get(from).parts.background);
+  }
   if (part.rco) return `<div class="pick-art">${GLYPH[{ sound: "sound", color: "colour", picture: "icons", shape: "shape" }[part.rco]]}</div>`;
   if (part.id === "sounds") return `<div class="pick-art">${GLYPH.sound}</div>`;
   if (part.id === "fonts") return `<div class="pick-art"><span class="aa">Aa</span></div>`;
@@ -238,7 +246,7 @@ function mixSection() {
     return [p.id, n];
   }));
   const count = (part, n) => plural(n, ...(MIX_NOUN[part.id] || ["piece"]));
-  const countOf = (info, part) => part.music ? "" : part.rco ? (rcoCounts.has(part.id) ? count(part, rcoCounts.get(part.id).get(info.id) || 0) : "")
+  const countOf = (info, part) => part.music ? "" : part.gamebg ? (info.gameBg.picture ? "Its picture" : "This mix's background") : part.rco ? (rcoCounts.has(part.id) ? count(part, rcoCounts.get(part.id).get(info.id) || 0) : "")
     : count(part, new Set((info.parts[part.id] || []).map(x => mixElementOf(part, x)[0])).size);
   const rows = MIX_PARTS.map(part => {
     const have = themes.filter(i => mixHas(i, part) && (!rcoCounts.has(part.id) || rcoCounts.get(part.id).has(i.id)));
@@ -260,11 +268,14 @@ function mixSection() {
           ${themes.filter(i => e.themes.has(i.id)).map(i => mixTile("mix-elem-pick", part, i.id, cur === i.id, e.themes.get(i.id), i.name, "", ` data-key="${esc(e.key)}"`)).join("")}</div></div>`;
       }).join("") : `<p class="note">None of your themes changes any of it.</p>`;
     }
+    if (part.gamebg && pick && !m.themes.get(pick).gameBg.picture && !m.picks.background && !Object.values(m.elems.background || {}).some(Boolean)) {
+      detail = `<p class="note">Choose a <b>Background</b> for this mix too: without one, games and apps keep their own.</p>`;
+    }
     return `<section class="mix-row" aria-label="${esc(part.label)}">
       <div class="mix-head"><b>${esc(part.label)}</b>${pick ? "" : `<small>Not changed</small>`}
-        ${part.music ? "" : `<button class="btn ghost sm" type="button" data-act="mix-elements" data-part="${esc(part.id)}">${open ? "All from one" : "Piece by piece"}</button>`}</div>
+        ${part.music || part.gamebg ? "" : `<button class="btn ghost sm" type="button" data-act="mix-elements" data-part="${esc(part.id)}">${open ? "All from one" : "Piece by piece"}</button>`}</div>
       <div class="picks" role="radiogroup" aria-label="${esc(part.label)}">
-        ${mixTile("mix-pick", part, "", !pick, all, "Console's own", "")}
+        ${mixTile("mix-pick", part, "", !pick, all, part.gamebg ? "Each one's own" : "Console's own", "")}
         ${have.map(i => mixTile("mix-pick", part, i.id, pick === i.id, i.parts[part.id], i.name, countOf(i, part))).join("")}</div>
       ${detail}</section>`;
   }).join("");
@@ -355,9 +366,21 @@ async function createMix(typed) {
       p.set(`Sending ${baseName(path)} to the console…`, 0.6 + 0.3 * i++ / rcoFiles.size);
       await uploadVerified("/api/theme/file", { id, path }, new Blob([rcoRebuild(await rcoStock(path), merged)]));
     }
+    /* One background for every game: the mix stands without it when it can't be made, and says so. */
+    const games = m.picks.gamebg && m.themes.get(m.picks.gamebg);
+    let gamesFrom = "", gamesNot = "";
+    if (games) {
+      used.add(games.id);
+      sections.add("titles");
+      try { gamesFrom = await carryGameBg(games, id, p); } catch (e) {
+        gamesNot = ` Games and apps keep their own backgrounds: ${e.message}.`;
+        await api("DELETE", "/api/theme/game-background", { id }).catch(() => {});
+      }
+    }
     /* The editor's choices: the sections in use, and the background's, the Appearance pieces', the songs' and the
        icon style's own. */
     const c = { sections: Object.fromEntries([...sections].map(s => [s, 1])) };
+    if (gamesFrom) c.gameBg = gamesFrom;
     if (style) {
       c.iconStyle = style.choice;
       const styled = style.choice.titles.filter(t => /^[A-Z0-9]{9}$/.test(t));
@@ -377,10 +400,10 @@ async function createMix(typed) {
       for (const path of paths) if (pieces[path]) (c.pieces = c.pieces || {})[path] = pieces[path];
     }
     await putChoices(id, c, true);
-    if (rcoFiles.size) await api("POST", "/api/theme/save", { id });
+    if (rcoFiles.size || games) await api("POST", "/api/theme/save", { id });
     await refreshStatus();
     const from = [...used, ...rcoParts.flatMap(part => [m.picks[part.id], ...Object.values(m.elems[part.id] || {})])].filter(Boolean);
-    p.done(`${name} made from ${plural(new Set(from).size, "theme")}. Open it to check, then apply it.`, "ok");
+    p.done(`${name} made from ${plural(new Set(from).size, "theme")}. Open it to check, then apply it.${gamesNot}`, gamesNot ? "warn" : "ok");
     openCreated(id);
   } catch (e) {
     p.done(`Mix and match: ${e.message}`, "err");

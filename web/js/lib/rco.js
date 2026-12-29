@@ -290,16 +290,17 @@ function svgBox(root) {
 }
 
 /* The console's SVG with a picture (a data: URL) in place of its drawing:
-   its opening byte for byte, then an <image> filling its view box. */
+   its opening byte for byte, then an <image> filling its view box. A plain href showed as a black box on 13.42, so the
+   link is always xlink:href, with the namespace on the <image> where the opening has none. */
 function svgWithImage(stockText, dataUrl) {
   const end = svgRootEnd(stockText);
   if (!end) return null;
   const root = stockText.slice(stockText.lastIndexOf("<svg", end), end);
   const [x0, y0, w, h] = svgBox(root), fx = v => +v.toFixed(2);
-  const href = /\sxmlns:xlink\s*=/.test(root) ? "xlink:href" : "href";
+  const ns = /\sxmlns:xlink\s*=/.test(root) ? "" : ' xmlns:xlink="http://www.w3.org/1999/xlink"';
   const close = stockText.lastIndexOf("</svg>");
   return stockText.slice(0, end) +
-    `<image x="${fx(x0)}" y="${fx(y0)}" width="${fx(w)}" height="${fx(h)}" preserveAspectRatio="xMidYMid meet" ${href}="${dataUrl}"/>` +
+    `<image${ns} x="${fx(x0)}" y="${fx(y0)}" width="${fx(w)}" height="${fx(h)}" preserveAspectRatio="xMidYMid meet" xlink:href="${dataUrl}"/>` +
     (close >= end ? stockText.slice(close) : "</svg>");
 }
 
@@ -430,6 +431,29 @@ function zlibStored(data) {
    entry). `deflate` returns a zlib stream; it is used only where the
    console's header allows its 32 KB window, stored blocks otherwise. */
 async function encodePng(rgba, f, deflate) {
+  const z = await pngImageData(rgba, f, deflate), parts = [f.stock.subarray(0, 8)];
+  let idatDone = false;
+  for (const c of f.chunks) {
+    if (c.type !== "IDAT") { parts.push(f.stock.subarray(c.start, c.end)); continue; }
+    if (idatDone) continue;
+    idatDone = true;
+    parts.push(...idatChunks(z, f));
+  }
+  return joinBytes(parts);
+}
+function idatChunks(z, f) {
+  const out = [], step = Math.min(f.idatSize, z.length);
+  for (let o = 0; o < z.length; o += step) out.push(pngChunk("IDAT", z.subarray(o, Math.min(z.length, o + step))));
+  return out;
+}
+function joinBytes(parts) {
+  const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+/* The picture's image data (what its IDAT chunks hold together), written as the console's. */
+async function pngImageData(rgba, f, deflate) {
   const { w, h, depth, ctype } = f, n = w * h;
   const grey = i => Math.round(0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]);
   let samples, channels;
@@ -475,19 +499,7 @@ async function encodePng(rgba, f, deflate) {
   const z = new Uint8Array(2 + body.length);
   z[0] = f.zhead[0]; z[1] = f.zhead[1];
   z.set(body, 2);
-  const parts = [f.stock.subarray(0, 8)];
-  let idatDone = false;
-  for (const c of f.chunks) {
-    if (c.type !== "IDAT") { parts.push(f.stock.subarray(c.start, c.end)); continue; }
-    if (idatDone) continue;
-    idatDone = true;
-    const step = Math.min(f.idatSize, z.length);
-    for (let o = 0; o < z.length; o += step) parts.push(pngChunk("IDAT", z.subarray(o, Math.min(z.length, o + step))));
-  }
-  const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
+  return z;
 }
 
 /* A number's pixels on whole pixels, RGBA: `bg` square, `fg` digits. */
@@ -522,5 +534,7 @@ async function numberPicture(n, stock, deflate) {
     }
     bg = f.palette[bi]; fg = f.palette[fi];
   }
-  return encodePng(numberPixels(n, f.w, f.h, bg, fg), f, deflate);
+  const px = numberPixels(n, f.w, f.h, bg, fg), moving = pngFrames(stock);
+  /* uncompressed (an old browser), every frame would make the file larger than the plugin takes: the first one alone */
+  return moving && deflate ? encodeMoving(moving.map(() => px), f, deflate) : encodePng(px, f, deflate);
 }

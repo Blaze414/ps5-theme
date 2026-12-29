@@ -17,7 +17,7 @@ async function renderEditor() {
   view.innerHTML = loadingMarker("open", `Opening ${t.name}…`);
   paintLoads(view);
   const stale = !!(state.assets && state.status.titles && state.status.titles !== state.assetsSeen);   /* games came or went */
-  await Promise.all([loadAssets(stale), loadThemeFiles(t.id), loadChoices(t.id), loadPluginStyled(t.id)]);
+  await Promise.all([loadAssets(stale), loadThemeFiles(t.id), loadChoices(t.id), loadPluginStyled(t.id), loadGameBg(t.id)]);
   /* Left meanwhile (the library, or another theme opened): that page is the one drawn, never this one over it. */
   if (state.route !== "edit" || state.editId !== t.id) return;
   const on = state.status.applied === t.id;

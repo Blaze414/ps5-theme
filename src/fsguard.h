@@ -41,6 +41,7 @@ int  fs_copy_tree(const char *src, const char *dst);
 int  fs_link_tree(const char *src, const char *dst);
 int  fs_rm_rf_under(const char *root, const char *path);
 int  fs_write_file(const char *path, const void *data, size_t len);
+int  fs_write_synced(const char *path, const void *data, size_t len);   /* in BASE_DIR, its name on the disk too */
 int  fs_append_file(const char *path, const void *data, size_t len);
 int  fs_is_dir(const char *path);
 uint64_t fs_tree_bytes(const char *path);   /* the files under it, never through a link */

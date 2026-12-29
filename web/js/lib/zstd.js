@@ -35,7 +35,7 @@ function zstdStored(data, like) {
   const dictLen = dict === 3 ? 4 : dict, fcsLen = fcs === 0 ? single : fcs === 1 ? 2 : fcs === 2 ? 4 : 8;
   const head = 5 + (single ? 0 : 1) + dictLen + fcsLen;
   /* A block may hold at most the window, and no more than 128 KB. */
-  const window = single ? data.length : Math.ceil((1 << (10 + (windowByte >> 3))) * (1 + (windowByte & 7) / 8));
+  const window = single ? data.length : Math.ceil(2 ** (10 + (windowByte >> 3)) * (1 + (windowByte & 7) / 8));
   const BLOCK = Math.max(1, Math.min(128 * 1024, window)), blocks = Math.max(1, Math.ceil(data.length / BLOCK));
   const out = new Uint8Array(head + blocks * 3 + data.length + (sum ? 4 : 0));
   const dv = new DataView(out.buffer);

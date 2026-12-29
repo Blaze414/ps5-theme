@@ -36,6 +36,7 @@ int      shellui_replan_pending(void);
 int      shellui_closing(void);                /* rest mode, a restart or turning off began: until the next home screen */
 int      shellui_rest_over(void);              /* the console woke from rest mode and has settled (once per rest) */
 unsigned shellui_up_exits(void);               /* home screens that closed after being up (rest mode, not a crash) */
+unsigned shellui_lost(void);                   /* home screens that closed without the system's warning (crashes) */
 extern int shellui_up_ms;                      /* how long counts as up (tests shorten it) */
 extern int shellui_starting_ms;
 extern int shellui_boot_young_ms;

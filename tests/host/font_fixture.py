@@ -42,8 +42,63 @@ def cmap12(missing=None):
     return body
 
 
+def index(items):
+    """A CFF INDEX of byte strings."""
+    if not items:
+        return be16(0)
+    off, at = b"", 1
+    for i in items:
+        off += be16(at)
+        at += len(i)
+    return be16(len(items)) + b"\x02" + off + be16(at) + b"".join(items)
+
+
+def num(v):
+    return b"\x1d" + be32(v)
+
+
+def cff(glyphs, charstrings=None, edit=None, cid=False):
+    """A CFF table: a name, a top DICT, no strings or global subroutines, `glyphs` empty outlines (endchar), and a
+    private part with one local subroutine. `cid`: a font of two, as the Japanese and Korean ones are."""
+    chars = index([b"\x0e"] * (glyphs if charstrings is None else charstrings))
+    private = num(6) + b"\x13"
+    subrs = index([b"\x0b"])
+    def table(at):
+        top = num(at["chars"]) + b"\x11" + num(at["set"]) + b"\x0f"
+        if cid:
+            top += num(at["fonts"]) + b"\x0c\x24" + num(at["select"]) + b"\x0c\x25"
+        else:
+            top += num(len(private)) + num(at["private"]) + b"\x12"
+        parts = [("head", b"\x01\x00\x04\x02"), ("name", index([b"Test"])), ("top", index([top])), ("strings", index([])),
+                 ("global", index([])), ("set", b"\x02" + be16(1, glyphs - 2)), ("chars", chars),
+                 ("private", private + subrs)]
+        if cid:
+            one = num(len(private)) + num(at["private"]) + b"\x12"
+            parts += [("fonts", index([one, one])), ("select", b"\x03" + be16(2, 0) + b"\0" + be16(glyphs // 2) + b"\x01" + be16(glyphs))]
+        where, out = {}, b""
+        for name, data in parts:
+            where[name] = len(out)
+            out += data
+        return where, out
+    where, _ = table(dict.fromkeys(("chars", "set", "fonts", "select", "private"), 0))
+    out = table(where)[1]
+    return edit(bytearray(out), where) if edit else out
+
+
+def simple_glyph(points=3, flags=None, instructions=0, ends=None):
+    """A TrueType glyph of one contour, each point a one-byte step."""
+    ends = [points - 1] if ends is None else ends
+    return (be16(len(ends), 0, 0, 100, 100) + be16(*ends) + be16(instructions)
+            + (bytes([0x37]) * points if flags is None else flags) + bytes([1]) * points * 2)
+
+
+def composite(*parts):
+    """A glyph made of the glyphs numbered in `parts`."""
+    return be16(-1, 0, 0, 100, 100) + b"".join(be16(0x22 if i + 1 < len(parts) else 0x02, p) + b"\0\0" for i, p in enumerate(parts))
+
+
 def font(flavor="cff", glyphs=100, missing=None, cmap_format=4, drop=(), em=1000, duplicate=None,
-         head_magic=0x5f0f3cf5, nhm=None, hmtx_cut=0, platform=(3, 1), loca_cut=0, edit=None):
+         head_magic=0x5f0f3cf5, nhm=None, hmtx_cut=0, platform=(3, 1), loca_cut=0, edit=None, outlines=None):
     """A font as bytes. `flavor`: "cff" (OTTO) or "tt" (TrueType). `drop`:
     tables to leave out; `duplicate`: a table listed twice; the rest each
     break one thing the check looks at."""
@@ -60,10 +115,13 @@ def font(flavor="cff", glyphs=100, missing=None, cmap_format=4, drop=(), em=1000
         "name": be16(0, 0, 6), "OS/2": bytes(78), "post": be32(0x00030000) + bytes(28),
     }
     if flavor == "cff":
-        tables["CFF "] = bytes([1, 0, 4, 1]) + bytes(40)
+        tables["CFF "] = cff(glyphs) if outlines is None else outlines
     else:
-        tables["glyf"] = bytes(8)
-        tables["loca"] = bytes(2 * (glyphs + 1))[:2 * (glyphs + 1) - loca_cut]
+        # `outlines`: the first glyphs' own data; the rest draw nothing
+        given = [g + bytes(len(g) & 1) for g in outlines or [simple_glyph()]]
+        offs = [sum(map(len, given[:i])) // 2 for i in range(glyphs + 1)]
+        tables["glyf"] = b"".join(given)
+        tables["loca"] = be16(*offs)[:2 * (glyphs + 1) - loca_cut]
     for d in drop:
         tables.pop(d, None)
     names = sorted(tables)

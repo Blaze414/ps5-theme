@@ -36,9 +36,9 @@ async function ccPiece(id, files, look, which) {
 
 /* Everything ccScreenDraw needs, for theme `id` (its files: `files`), the home screen behind with tile `focus` of
    row `tab` selected, and the pieces of look `look`. */
-async function ccScene(id, files, { tab, focus, look }) {
+async function ccScene(id, files, { tab, focus, look, width }) {
   const [home, top, bottom, icons, capture, colors] = await Promise.all([
-    homeScene(id, files, { tab, focus, look }),
+    homeScene(id, files, { tab, focus, look, width }),
     ccPiece(id, files, look, "top"), ccPiece(id, files, look, "bottom"),
     Promise.all(CC_ROW.map(async x => x && { img: await homePic(themeIconUrl(x[0], id, files)), dot: !!x[1] })),
     homePic(uiIconUrl("iconid_capture_still")),

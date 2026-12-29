@@ -207,11 +207,12 @@ def hevag(groups=40, channels=2, rate=48000, name=b"psfx_focus_move", seed=1):
     return head + name.ljust(16, b"\0") + bytes(data)
 
 
-def sample(png, svg, sound, colours, colours_ps2=None):
+def sample(png, svg, sound, colours, colours_ps2=None, moving=None):
     """A container shaped like ShellUI's: png(w, h) and svg() make pictures.
     It also holds a palette picture and, as 13.42's does, a picture declared
     as SVG that holds PNG data; besides the navigation sound `sound`, a
-    PlayStation 2 Appearance theme's one and a vibration pattern."""
+    PlayStation 2 Appearance theme's one and a vibration pattern. `moving` is
+    an animated PNG for a moving icon."""
     return build(("resource", [("id", "id", "rco"), ("type", "str", "normal"), ("version", "float", 0.11)], [
         ("texturetable", [], [
             ("texture", [("type", "str", "texture/png"), ("id", "id", "image_button_base"), ("src", "file", png(16, 16)),
@@ -222,7 +223,7 @@ def sample(png, svg, sound, colours, colours_ps2=None):
             ("texture", [("type", "str", "texture/png"), ("id", "id", "image_checkbox_checked"),
                          ("src", "file", palette_png(20, 20)), ("src_4k", "file", palette_png(40, 40, depth=8))], []),
             ("texture", [("id", "id", "iconid_texture_app_fallback"), ("type", "str", "texture/svg"), ("src", "file", png(32, 32))], []),
-        ]),
+        ] + ([("texture", [("type", "str", "texture/png"), ("id", "id", "iconid_animation_download"), ("src", "file", moving)], [])] if moving else [])),
         ("msgidtable", [], [
             ("locale", [("id", "id", "default"), ("src", "file", b"strings" * 50), ("compress", "str", "zstd")], []),
             ("locale", [("id", "id", "en-US"), ("src", "file", b"strings" * 50), ("compress", "str", "zstd")], []),

@@ -10,6 +10,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -43,14 +44,12 @@ static atomic_long swaps, ops;
 static void *
 swapper(void *arg) {
   (void)arg;
+  /* In one step: with a moment when neither is there, the guard made the folder anew, the one moved away could not come
+     back, and the swaps stopped after the first few. */
   while(!atomic_load(&stop)) {
-    if(rename(SWAPPED, AWAY)) continue;
-    if(!symlink(OUTSIDE, SWAPPED)) {
-      for(volatile int i = 0; i < 200; i++) {}
-      unlink(SWAPPED);
-    }
-    rename(AWAY, SWAPPED);
+    if(renameat2(AT_FDCWD, SWAPPED, AT_FDCWD, AWAY, RENAME_EXCHANGE)) continue;
     atomic_fetch_add(&swaps, 1);
+    for(volatile int i = 0; i < 200; i++) {}
   }
   return NULL;
 }
@@ -115,6 +114,7 @@ main(int argc, char **argv) {
   fputs("keep", f);
   fclose(f);
   fs_write_file(SWAPPED "/keep.txt", "inside", 6);
+  if(symlink(OUTSIDE, AWAY)) return 2;
 
   pthread_t s, w[4];
   pthread_create(&s, NULL, swapper, NULL);
@@ -125,6 +125,10 @@ main(int argc, char **argv) {
   for(int i = 0; i < 4; i++) pthread_join(w[i], NULL);
 
   int bad = outside_changed();
+  if(atomic_load(&swaps) < 1000L * seconds) {
+    printf("too few swaps to tell\n");
+    bad = 1;
+  }
   printf("%ld swaps, %ld guarded operations: %s\n", atomic_load(&swaps), atomic_load(&ops),
          bad ? "the guard was sent outside its folder" : "nothing outside the folder was touched");
   return bad;

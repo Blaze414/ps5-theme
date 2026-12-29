@@ -42,6 +42,12 @@ build-host/ps5-theme-tsan: $(DEPS)
 	$(CC) $(CFLAGS) $(CFLAGS_EMBED) -fsanitize=thread -o $@ $(SRCS) $(LIBS)
 	python3 tools/seal.py $@
 
+# Which lines the suite runs (gcov; tests/unit/coverage.py puts it together with the unit tests').
+build-host/ps5-theme-cov: $(DEPS)
+	mkdir -p build-host
+	$(CC) $(filter-out -O1,$(CFLAGS)) -O0 $(CFLAGS_EMBED) -DCOVERAGE --coverage -fprofile-update=atomic -o $@ $(SRCS) $(LIBS)
+	python3 tools/seal.py $@
+
 build-host/ps5-theme-crash: $(DEPS)
 	mkdir -p build-host
 	$(CC) $(CFLAGS) $(CFLAGS_EMBED) -DHOST_TEST -o $@ $(SRCS) $(LIBS)

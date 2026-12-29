@@ -21,6 +21,7 @@
 #include "platform.h"
 #include "prefs.h"
 #include "running.h"
+#include "signing.h"
 #include "software.h"
 #include "status.h"
 #include "theme.h"
@@ -161,6 +162,62 @@ api_set_setting(request_t *req) {
   if(pref_set(name, on[0] == '1')) return respond_error(req->fd, 500, "could not keep the setting");
   log_msg("settings: %s %s", name, on[0] == '1' ? "on" : "off");
   api_settings(req);
+}
+
+/* ---- signed exports (signing.c) ---- */
+
+void
+api_signing(request_t *req) {
+  char name[SIGN_NAME], code[SIGN_CODE];
+  strbuf_t sb = {0};
+  sign_status(name, code);
+  SB_LIT(&sb, "{\"name\":");
+  sb_json_str(&sb, name);
+  sb_printf(&sb, ",\"code\":\"%s\"}", code);
+  respond_json(req->fd, 200, &sb);
+}
+
+void
+api_sign_as(request_t *req) {
+  char name[SIGN_NAME], why[120];
+  if(get_param(req->query, "name", name, sizeof(name)) == -2) name[0] = 0;   /* (too long: refused below) */
+  if(sign_on(name, why, sizeof(why))) return respond_error(req->fd, 400, why);
+  api_signing(req);
+}
+
+void
+api_sign_off(request_t *req) {
+  char name[SIGN_NAME], code[SIGN_CODE];
+  sign_status(name, code);
+  if(name[0] && sign_off()) return respond_error(req->fd, 500, "could not delete the signing key");
+  api_signing(req);
+}
+
+void
+api_sign_export(request_t *req) {
+  char digest[65], name[SIGN_NAME], key[SIGN_KEY], sig[SIGN_SIG], why[120];
+  get_param(req->query, "digest", digest, sizeof(digest));
+  if(sign_export(digest, name, key, sig, why, sizeof(why))) return respond_error(req->fd, 409, why);
+  strbuf_t sb = {0};
+  SB_LIT(&sb, "{\"name\":");
+  sb_json_str(&sb, name);
+  sb_printf(&sb, ",\"key\":\"%s\",\"sig\":\"%s\"}", key, sig);
+  respond_json(req->fd, 200, &sb);
+}
+
+void
+api_sign_check(request_t *req) {
+  char digest[65], name[SIGN_NAME], key[SIGN_KEY], sig[SIGN_SIG], why[120];
+  signer_t who;
+  if(get_param(req->query, "digest", digest, sizeof(digest)) || get_param(req->query, "name", name, sizeof(name)) ||
+     get_param(req->query, "key", key, sizeof(key)) || get_param(req->query, "sig", sig, sizeof(sig))) {
+    return respond_error(req->fd, 422, "the signature is damaged");
+  }
+  if(sign_check(digest, name, key, sig, &who, why, sizeof(why))) return respond_error(req->fd, 422, why);
+  strbuf_t sb = {0};
+  sb_printf(&sb, "{\"code\":\"%s\",\"mine\":%s,\"seen\":%s,\"other\":\"%s\"}", who.code, who.mine ? "true" : "false",
+            who.seen ? "true" : "false", who.other);
+  respond_json(req->fd, 200, &sb);
 }
 
 /* ---- updates from the project's releases (software.c) ---- */

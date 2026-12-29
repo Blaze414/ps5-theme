@@ -7,6 +7,7 @@
 /* Settings: what is set once, or looked at when something goes wrong, out of the way of making themes, behind the
    gear where the console keeps its own. */
 const SET_ICON = {
+  signing: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M4 16.5 15.2 5.3a2.1 2.1 0 0 1 3 3L7 19.5l-4 1 1-4Z"/><path d="M13 20.5h8"/></svg>',
   notifications: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M6 10.2a6 6 0 0 1 12 0v3.6l1.7 2.9H4.3L6 13.8z"/><path d="M9.8 19.6a2.3 2.3 0 0 0 4.4 0"/></svg>',
   storage: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="6.5" rx="1.6"/><rect x="3" y="13" width="18" height="6.5" rx="1.6"/><circle cx="7" cy="7.75" r="1" fill="currentColor" stroke="none"/><circle cx="7" cy="16.25" r="1" fill="currentColor" stroke="none"/></svg>',
   devices: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="4.5" width="14" height="10" rx="1.6"/><path d="M5 18.5h8"/><rect x="17.5" y="8" width="5" height="11.5" rx="1.4"/></svg>',
@@ -16,6 +17,7 @@ const SET_ICON = {
 const SETTINGS = [
   ["notifications", "Notifications", "What the console says, and when"],
   ["devices", "Devices", "Who can open this manager"],
+  ["signing", "Signature", "Your name on the themes you export"],
   ["storage", "Storage", "What the plugin keeps on the console"],
   ["log", "Log", "Recent activity"],
   ["about", "About", "Version, firmware and address"],
@@ -50,6 +52,9 @@ async function renderSettings() {
   } else if (shown === "devices") {
     body.innerHTML = `<div id="access"><p class="note">Loading…</p></div>`;
     await loadAccess();
+  } else if (shown === "signing") {
+    body.innerHTML = `<p class="note">Loading…</p>`;
+    await loadSigning(body);
   } else if (shown === "log") {
     body.innerHTML = `<p class="note" style="margin-bottom:16px">Newest at the bottom. Copy it into your report when you ask for help with a theme.</p>
       <div class="activity"><div id="crashes"></div><pre class="log" id="log">Loading…</pre></div>`;
@@ -78,6 +83,48 @@ async function setPref(btn) {
   btn.setAttribute("aria-checked", String(on));   /* shown at once; put back if the console says no */
   try { await api("POST", "/api/settings", { name: btn.dataset.v, on: on ? 1 : 0 }); }
   catch (e) { btn.setAttribute("aria-checked", String(!on)); toast(e.message, "err"); }
+}
+
+/* The signature exports carry (the plugin's signing.c). */
+async function loadSigning(body) {
+  let s;
+  try { s = await api("GET", "/api/signing"); }
+  catch (e) { if (body.isConnected) body.innerHTML = `<p class="note">${esc(said(e.message))}</p>`; return; }
+  if (body.isConnected) drawSigning(body, s);
+}
+function drawSigning(body, s) {
+  body.innerHTML = `
+    <p class="note" style="margin-bottom:16px">Sign the themes you export, and whoever imports one sees your name and code, and whether it's the same signer as last time. It doesn't say a theme is safe, only who signed it.</p>
+    ${s.name ? `<div class="rows" style="margin-bottom:16px"><div class="row-item"><div class="info"><div class="file">${esc(s.name)}</div><div class="dir">Code ${esc(s.code)}</div></div>
+      <div class="acts"><button class="btn sm danger" data-act="sign-off">Stop signing</button></div></div></div>` : ""}
+    <form id="sign" class="sign-form">
+      <label class="field"><span>${s.name ? "Change the name" : "Name to sign with"}</span><input type="text" id="sign-name" maxlength="40" autocomplete="off" spellcheck="false" value="${esc(s.name)}"></label>
+      <button class="btn${s.name ? "" : " primary"}" type="submit">${s.name ? "Change" : "Sign my exports"}</button></form>
+    <p class="note" style="margin-top:12px">The key stays on this console, in <code>/data/ps5-theme/signing</code>. Someone who copies that file can sign as you: stop signing and start again for a new key and code.</p>`;
+}
+async function signAs() {
+  const name = $("#sign-name").value.trim();
+  if (!name) { $("#sign-name").focus(); return; }
+  try {
+    const s = await api("POST", "/api/signing", { name });
+    if ($("#sign")) drawSigning($("#pane-body"), s);
+    toast(`Themes you export are signed as ${s.name}.`, "ok");
+  } catch (e) { toast(e.message, "err"); }
+}
+async function signOff(btn) {
+  if (!armed.get("sign-off")) {
+    armed.set("sign-off", true);
+    btn.classList.add("armed");
+    btn.textContent = "Press again: deletes the key";
+    setTimeout(() => { armed.delete("sign-off"); if (btn.isConnected) { btn.classList.remove("armed"); btn.textContent = "Stop signing"; } }, 6000);
+    return;
+  }
+  armed.delete("sign-off");
+  try {
+    const s = await api("DELETE", "/api/signing");
+    if ($("#sign")) drawSigning($("#pane-body"), s);
+    toast("Exports aren't signed any more. Themes you already shared keep your signature.", "ok");
+  } catch (e) { toast(e.message, "err"); }
 }
 
 const sizeOf = b => b >= 1e9 ? `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b > 0 ? "Under 1 MB" : "None";

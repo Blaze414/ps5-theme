@@ -135,6 +135,22 @@ load(void) {
   fclose(f);
 }
 
+/* Called with access_lock: the devices as they were before a change, for when it can't be saved. */
+static device_t devices_before[DEVICES_MAX];
+static int ndevices_before;
+
+static void
+devices_keep(void) {
+  memcpy(devices_before, devices, sizeof(devices));
+  ndevices_before = ndevices;
+}
+
+static void
+devices_put_back(void) {
+  memcpy(devices, devices_before, sizeof(devices));
+  ndevices = ndevices_before;
+}
+
 /* Called with access_lock. */
 static int
 save_devices(void) {
@@ -151,13 +167,6 @@ save_devices(void) {
   return rc;
 }
 
-
-void
-access_init(void) {
-  pthread_mutex_lock(&access_lock);
-  load();
-  pthread_mutex_unlock(&access_lock);
-}
 
 int
 access_mode(void) {
@@ -409,7 +418,7 @@ access_pair_finish(const access_who_t *who, const char *digits, const char *ua, 
   }
   code.tries++;
   uint8_t diff = strlen(digits) != 6;
-  for(int i = 0; i < 6; i++) diff |= (uint8_t)(digits[i] ^ code.digits[i]) | (uint8_t)!digits[i];
+  if(!diff) for(int i = 0; i < 6; i++) diff |= (uint8_t)(digits[i] ^ code.digits[i]);   /* (all six, whichever differs) */
   if(diff) {
     int left = CODE_TRIES - code.tries;
     if(!left) memset(&code, 0, sizeof(code));
@@ -432,6 +441,7 @@ access_pair_finish(const access_who_t *who, const char *digits, const char *ua, 
   d.added = d.seen = (long long)time(NULL);
   snprintf(d.addr, sizeof(d.addr), "%s", addr);
   device_name(ua, d.name, sizeof(d.name));
+  devices_keep();
   if(ndevices == DEVICES_MAX) {   /* full: the one unused the longest makes room */
     int old = 0;
     for(int i = 1; i < ndevices; i++) if(devices[i].seen < devices[old].seen) old = i;
@@ -439,7 +449,7 @@ access_pair_finish(const access_who_t *who, const char *digits, const char *ua, 
   }
   devices[ndevices++] = d;
   int rc = save_devices();
-  if(rc) ndevices--;
+  if(rc) devices_put_back();
   pthread_mutex_unlock(&access_lock);
   if(rc) {
     snprintf(why, len, "the console couldn't keep the device's key");
@@ -475,6 +485,7 @@ access_forget(const char *id) {
   int gone = 0;
   pthread_mutex_lock(&access_lock);
   load();
+  devices_keep();
   for(int i = 0; i < ndevices; ) {
     hex(devices[i].hash, 4, h);
     if(!strcmp(id, "all") || !strcmp(id, h)) {
@@ -485,6 +496,7 @@ access_forget(const char *id) {
     }
   }
   int rc = gone ? save_devices() : 0;
+  if(rc) devices_put_back();   /* (it says it failed: nothing is forgotten then, now or after a restart) */
   pthread_mutex_unlock(&access_lock);
   if(gone && !rc) log_msg("access: %d device(s) forgotten", gone);
   return rc ? -1 : gone;

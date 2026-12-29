@@ -111,7 +111,7 @@ async function attachToGroup(asp, key, file) {
 /* A piece by the name its part shows, for messages. */
 function pieceLabel(asp, g) {
   const path = g.assets[0].path;
-  return asp.id === "appearance" ? appearanceName(path) : asp.id === "fonts" ? fontName(path) : asp.id === "sounds" ? soundName(path) : g.name;
+  return asp.id === "appearance" ? appearanceName(path) : asp.id === "fonts" ? fontName(path) : asp.id === "sounds" ? soundName(path) : asp.id === "animations" ? animName(path) : g.name;
 }
 
 /* Ask the console whether the theme's home music file still passes its

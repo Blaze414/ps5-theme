@@ -34,7 +34,7 @@
 #include "shellui.h"
 
 
-#define RETRY_SECONDS 600   /* before starting the same file again when the loader didn't take it */
+#define RETRY_SECONDS 600   /* before starting the same file again when the loader didn't take it, or saying that it failed */
 #define QUIET_SECONDS 10    /* unwritten this long: a copy that has finished coming in */
 #define TIDY_SECONDS  60
 #define PROOF_SECONDS 120   /* running this long, and answering: the update works */
@@ -118,12 +118,7 @@ static int
 trial_write(const char *digest, const char *step) {
   char line[96];
   int n = snprintf(line, sizeof(line), "%s %s\n", digest, step);
-  if(fs_write_file(UPDATE_TRIAL, line, (size_t)n)) return -1;
-  /* The name as well as the content, where the console's storage can: it may go down a second from now. */
-  int dir = open(BASE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  if(dir < 0 || fsync(dir)) log_msg("update: the folder of %s could not be synced: %s", UPDATE_TRIAL, strerror(errno));
-  if(dir >= 0) close(dir);
-  return 0;
+  return fs_write_synced(UPDATE_TRIAL, line, (size_t)n);
 }
 
 static int
@@ -268,6 +263,9 @@ note_newer(const found_t *f, void *ctx) {
   } else if(!l->best.path[0] || f->build.version > l->best.build.version) l->best = *f;
 }
 
+static found_t tried;        /* what this copy last started, or tried to, and when (forward-only clock) */
+static long long tried_at;
+
 int
 update_check(int start) {
   static int tries = 5, current;
@@ -287,6 +285,8 @@ update_check(int start) {
   each_installed_build(note_newer, &look);
   each_build_in(UPDATE_DIR, note_newer, &look);
   if(look.failed > best->build.version) {
+    /* Not while the one this copy has just started may still be coming up (43 s on a console that hung, 2026-12-29). */
+    if(!strcmp(look.trial.digest, tried.build.digest) && mono_seconds() - tried_at < RETRY_SECONDS) return 0;
     static int said;
     if(said != look.failed) say_kept_older(look.failed, my_version());
     said = look.failed;
@@ -302,8 +302,6 @@ update_check(int start) {
     looked = *best;
     return 0;
   }
-  static found_t tried;
-  static long long tried_at;   /* (forward-only clock) */
   int again = !strcmp(best->path, tried.path) && best->mtime == tried.mtime;
   if(!start) {
     static int told;
@@ -329,7 +327,7 @@ update_check(int start) {
   free(prog);
   if(rc) {
     if(!known) fs_unlink(UPDATE_TRIAL);   /* (it never ran) */
-    notify("ps5-theme: found version %d.%02d but could not start it. Restart the console to update.", V(version));
+    notify("ps5-theme: found version %d.%02d but could not start it.\nRestart the console to update.", V(version));
     return 0;
   }
   if(pref_on("starts")) toast("Updating PS5 Themes", "To %d.%02d. Your theme stays on.", V(version));

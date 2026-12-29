@@ -126,7 +126,6 @@ are the numbers from those runs, made after the fixes below:
 | ATRAC9 | 202,175 in 5 min | no findings |
 | WAV | 3,781,560 in 60 s | no findings |
 | PNG / JPEG / WebP headers | 7,098,883 in 3 min | no findings |
-| JSON | 3,274,997 in 60 s | no findings |
 | SVG check (the list of refused words, before 1.88) | 24,814,338 in 3 min | no findings |
 | SVG parser, the console's subset (1.87, 3 November) | 8,502,642 in 2 min | no findings |
 | PNG pictures against the console's own (with the plugin's inflate) | 26,897,248 in 3 min | no findings |
@@ -137,6 +136,10 @@ are the numbers from those runs, made after the fixes below:
 | A title's icon decoded, written back in the same form and decoded again, the pixels compared (29 October) | 4,828,964 in 2 min | no findings |
 | PNG pictures against the console's own, past the checksums (29 October) | 17,399,801 in 2 min | no findings |
 | Textures written like the console's (BC7, BC1, every mip), then read back (29 October) | 1,128,718 in 2 min | no findings |
+| Whole pictures: PNG (animated and interlaced too), JPEG with every block decoded, WebP (2.18, 28 December) | 42,904,193 in 2.5 min, four at once | no findings |
+| MP4 videos' boxes and tables (2.18, 28 December) | 7,824,518 in 2 min | no findings |
+| Fonts, with their outlines (2.18, 28 December) | 3,885,738 in 2 min | no findings |
+| PNG pictures against the console's own, still and moving (2.19, 28 December) | 6,209,347 in 2 min | no findings |
 
 "No findings" means no crash, no sanitizer report and no input taking more
 than 10 seconds. Since 29 October the fuzz build gets past PNG checksums (the
@@ -214,7 +217,17 @@ Also fixed in 1.59 after a review of the whole plugin and manager page:
   with malformed, oversized and slow requests in the host suite.
 - **A file that passes can still upset the console's own decoders.** The
   checks are about format and structure, not proof that every decoder
-  handles a file safely.
+  handles a file safely. Since 2.18 they go through the whole file (see
+  [What the checks cover](how-it-works.md#what-the-checks-cover-and-what-they-dont)),
+  but a WebP's or video's compressed data and a font's glyph programs
+  still reach the console unread.
+- **A signature says who signed a theme, not that it is safe.** The name in it
+  is whatever the signer typed; the code is what identifies the key. Someone
+  can take a signature off a theme (it then says it isn't signed) or export
+  another's theme under their own. The key is a file on the console
+  (`/data/ps5-theme/signing`): anyone who can read the console's files, over
+  FTP for example, can copy it and sign as you. **Stop signing**, then sign
+  again, makes a new key.
 - **Another program on the console with full rights** could get around the
   write guard, but such a program can write the system directly anyway.
 - **Rest mode can make the system remove folders.** The plugin never writes

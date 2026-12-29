@@ -2,17 +2,18 @@
    against the stock file it replaces.
 
    Only media is replaceable. Code and anything unrecognised (JavaScript
-   bundles, executables, libraries, unknown extensions) never is. Each kind is
+   bundles, executables, libraries, unknown extensions) never is, nor JSON:
+   on 13.42 every one of them says how an app starts, or what is in it. Each kind is
    validated against the stock file so ShellUI receives exactly the kind of
    data it already handles:
-     image  PNG/JPEG/WebP: same format and exact pixel size
+     image  PNG/JPEG/WebP: same format and exact pixel size, and whole
+            (png.c, verify.c)
      svg    the SVG subset of the console's own pictures, parsed (svg.c)
      audio  WAV: same codec, channels, sample rate and bit depth
             AT9: the same ATRAC9 format, and every block unpacks cleanly
             (atrac9.c)
-     font   same font container (sfnt/OTF/collection/WOFF/WOFF2)
-     json   valid JSON, same top-level type; animations keep their w/h
-     video  same container (MP4/WebM)
+     font   a whole TrueType or OpenType font (font.c)
+     video  a whole MP4 with the same codec (video.c)
      texture DDS / zstd-compressed DDS: byte-identical header, same length
      rco    the console's own resource file with only pictures changed
             (rco.c) */
@@ -40,7 +41,6 @@ static const struct { const char *ext; int kind; } kinds[] = {
   {".svg", KIND_SVG},
   {".wav", KIND_AUDIO}, {".at9", KIND_AUDIO},
   {".ttf", KIND_FONT}, {".otf", KIND_FONT}, {".ttc", KIND_FONT}, {".woff", KIND_FONT}, {".woff2", KIND_FONT},
-  {".json", KIND_JSON},
   {".mp4", KIND_VIDEO}, {".m4v", KIND_VIDEO}, {".webm", KIND_VIDEO},
   {".dds.zst", KIND_TEXTURE}, {".dds", KIND_TEXTURE},
   {".rco", KIND_RCO},
@@ -52,7 +52,6 @@ static const uint64_t kind_limit[] = {
   [KIND_SVG]     = 2ull << 20,
   [KIND_AUDIO]   = 64ull << 20,
   [KIND_FONT]    = 16ull << 20,
-  [KIND_JSON]    = 4ull << 20,
   [KIND_VIDEO]   = 128ull << 20,
   [KIND_TEXTURE] = 128ull << 20,
   [KIND_RCO]     = 96ull << 20,
@@ -156,7 +155,6 @@ asset_kind_name(int kind) {
   case KIND_SVG:   return "svg";
   case KIND_AUDIO: return "audio";
   case KIND_FONT:  return "font";
-  case KIND_JSON:  return "json";
   case KIND_VIDEO: return "video";
   case KIND_TEXTURE: return "texture";
   case KIND_RCO:   return "rco";
@@ -354,6 +352,24 @@ check_magic(const char *cand, const char *stock, int (*container)(const uint8_t 
 }
 
 
+/* An MP4 like the console's own. (13.42 has no WebM to replace: one keeps the rule that the container stays.) */
+static int
+check_video(const char *cand, const char *stock, char *why, size_t len) {
+  uint8_t head[16];
+  if(check_magic(cand, stock, video_container, "video", why, len)) return -1;
+  if(video_container(head, read_head(stock, head, sizeof(head))) != 1) return 0;
+  int want = video_check(stock, why, len);
+  if(want < 0) { snprintf(why, len, "cannot read the system video to compare against"); return -1; }
+  int got = video_check(cand, why, len);
+  if(got < 0) return -1;
+  if(got != want) {
+    snprintf(why, len, "the video must be %s, like the system's own", want == VIDEO_HEVC ? "HEVC (H.265)" : "H.264");
+    return -1;
+  }
+  return 0;
+}
+
+
 /* ---------------- SVG ---------------- */
 
 /* The SVG subset and its parser: svg.c. */
@@ -367,165 +383,6 @@ check_svg(const char *cand, char *why, size_t len) {
   int rc = svg_check_mem(buf, n, why, len);
   free(buf);
   return rc;
-}
-
-
-/* ---------------- JSON (validating parser, depth-limited) ---------------- */
-
-typedef struct jp {
-  const char *p, *end;
-  int depth;
-  double w, h;       /* top-level numeric "w" and "h" (Lottie canvas), NaN-free flags below */
-  int has_w, has_h;
-} jp_t;
-
-static void ws(jp_t *j) { while(j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\n' || *j->p == '\r')) j->p++; }
-static int value(jp_t *j, const char *key, int top);
-
-static int
-string(jp_t *j, char *copy, size_t size) {
-  size_t o = 0;
-  if(j->p >= j->end || *j->p != '"') return -1;
-  j->p++;
-  while(j->p < j->end && *j->p != '"') {
-    unsigned char c = (unsigned char)*j->p;
-    if(c < 0x20) return -1;
-    if(c == '\\') {
-      j->p++;
-      if(j->p >= j->end) return -1;
-      if(*j->p == 'u') {
-        for(int i = 1; i <= 4; i++) {
-          if(j->p + i >= j->end) return -1;
-          char h = j->p[i];
-          if(!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'))) return -1;
-        }
-        j->p += 4;
-      } else if(!strchr("\"\\/bfnrt", *j->p)) {
-        return -1;
-      }
-    } else if(copy && o + 1 < size) {
-      copy[o++] = (char)c;
-    }
-    j->p++;
-  }
-  if(j->p >= j->end) return -1;
-  j->p++;
-  if(copy) copy[o] = 0;
-  return 0;
-}
-
-static int
-number(jp_t *j, double *out) {
-  const char *s = j->p;
-  if(j->p < j->end && *j->p == '-') j->p++;
-  if(j->p >= j->end || !(*j->p >= '0' && *j->p <= '9')) return -1;
-  while(j->p < j->end && (strchr("0123456789.eE+-", *j->p))) j->p++;
-  char tmp[64];
-  size_t n = j->p - s;
-  if(n >= sizeof(tmp)) n = sizeof(tmp) - 1;
-  memcpy(tmp, s, n);
-  tmp[n] = 0;
-  char *e;
-  *out = strtod(tmp, &e);
-  return *e ? -1 : 0;
-}
-
-static int
-literal(jp_t *j, const char *word) {
-  size_t n = strlen(word);
-  if((size_t)(j->end - j->p) < n || memcmp(j->p, word, n)) return -1;
-  j->p += n;
-  return 0;
-}
-
-static int
-value(jp_t *j, const char *key, int top) {
-  if(++j->depth > 64) return -1;
-  ws(j);
-  if(j->p >= j->end) return -1;
-  int ret = 0;
-  if(*j->p == '{') {
-    j->p++;
-    ws(j);
-    if(j->p < j->end && *j->p == '}') { j->p++; goto done; }
-    for(;;) {
-      char k[8];
-      ws(j);
-      if(string(j, k, sizeof(k))) return -1;
-      ws(j);
-      if(j->p >= j->end || *j->p != ':') return -1;
-      j->p++;
-      if(value(j, k, top == 1 ? 2 : 0)) return -1;
-      ws(j);
-      if(j->p < j->end && *j->p == ',') { j->p++; continue; }
-      if(j->p < j->end && *j->p == '}') { j->p++; break; }
-      return -1;
-    }
-  } else if(*j->p == '[') {
-    j->p++;
-    ws(j);
-    if(j->p < j->end && *j->p == ']') { j->p++; goto done; }
-    for(;;) {
-      if(value(j, NULL, 0)) return -1;
-      ws(j);
-      if(j->p < j->end && *j->p == ',') { j->p++; continue; }
-      if(j->p < j->end && *j->p == ']') { j->p++; break; }
-      return -1;
-    }
-  } else if(*j->p == '"') {
-    ret = string(j, NULL, 0);
-  } else if(*j->p == 't') {
-    ret = literal(j, "true");
-  } else if(*j->p == 'f') {
-    ret = literal(j, "false");
-  } else if(*j->p == 'n') {
-    ret = literal(j, "null");
-  } else {
-    double d;
-    ret = number(j, &d);
-    if(!ret && top == 2 && key) {
-      if(!strcmp(key, "w")) { j->w = d; j->has_w = 1; }
-      if(!strcmp(key, "h")) { j->h = d; j->has_h = 1; }
-    }
-  }
-done:
-  j->depth--;
-  return ret;
-}
-
-/* Returns the top-level type ('{' or '['), or 0 if invalid. */
-static int
-json_parse(const char *path, jp_t *j) {
-  size_t n;
-  uint8_t *buf = slurp(path, kind_limit[KIND_JSON], &n);
-  memset(j, 0, sizeof(*j));
-  if(!buf) return 0;
-  const char *start = (const char *)buf;
-  if(n >= 3 && !memcmp(start, "\xef\xbb\xbf", 3)) start += 3;
-  j->p = start;
-  j->end = (const char *)buf + n;
-  ws(j);
-  int type = j->p < j->end ? *j->p : 0;
-  int ok = !value(j, NULL, 1);
-  ws(j);
-  ok = ok && j->p == j->end;
-  free(buf);
-  return ok && (type == '{' || type == '[') ? type : 0;
-}
-
-static int
-check_json(const char *cand, const char *stock, char *why, size_t len) {
-  jp_t a, b;
-  int tb = json_parse(stock, &b);
-  if(!tb) { snprintf(why, len, "cannot read the system JSON to compare against"); return -1; }
-  int ta = json_parse(cand, &a);
-  if(!ta) { snprintf(why, len, "not valid JSON"); return -1; }
-  if(ta != tb) { snprintf(why, len, "JSON must have the same structure (top-level %s)", tb == '{' ? "object" : "array"); return -1; }
-  if((b.has_w && (!a.has_w || a.w != b.w)) || (b.has_h && (!a.has_h || a.h != b.h))) {
-    snprintf(why, len, "animation canvas must stay %gx%g", b.w, b.h);
-    return -1;
-  }
-  return 0;
 }
 
 
@@ -550,7 +407,7 @@ static int validate_now(const char *cand, const char *stock, char *why, size_t l
    result made by other rules is not trusted. Bump CHECK_RULES whenever what the checks accept or refuse
    changes: the same version number can ship twice while a feature is built, and a refusal remembered by the
    first build would otherwise be handed back by the second without its new code ever running. */
-#define CHECK_RULES "3"
+#define CHECK_RULES "4"
 #define CHECKED_TAG PLUGIN_VERSION "r" CHECK_RULES
 #define CHECKED_MAX  8192
 
@@ -759,13 +616,26 @@ validate_now(const char *cand, const char *stock, char *why, size_t len) {
                got.width, got.height, want.width, want.height);
       return -1;
     }
-    return 0;
+    size_t n;
+    uint8_t *data = slurp(cand, asset_size_limit(kind), &n);
+    if(!data) { snprintf(why, len, "cannot read the picture"); return -1; }
+    int rc = image_check_mem(data, n, got.format, why, len);
+    if(!rc && got.format == IMG_PNG && png_frames(data, n)) {
+      size_t sn;
+      uint8_t *own = slurp(stock, asset_size_limit(kind), &sn);
+      if(!own || !png_frames(own, sn)) {
+        snprintf(why, len, "the system's picture doesn't move, so this one can't either: use a still PNG");
+        rc = -1;
+      }
+      free(own);
+    }
+    free(data);
+    return rc;
   }
   case KIND_SVG:   return check_svg(cand, why, len);
   case KIND_AUDIO: return check_audio(cand, stock, why, len);
   case KIND_FONT:  return check_font(cand, stock, why, len);
-  case KIND_JSON:  return check_json(cand, stock, why, len);
-  case KIND_VIDEO: return check_magic(cand, stock, video_container, "video", why, len);
+  case KIND_VIDEO: return check_video(cand, stock, why, len);
   case KIND_TEXTURE: return texture_validate(cand, stock, why, len);
   case KIND_RCO:   return rco_validate(cand, stock, why, len);
   }

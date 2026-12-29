@@ -4,6 +4,8 @@ body.gated .gear, body.gated .now { visibility: hidden; }
 .gate h1 { margin: 0; }
 .gate form { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
 .gate input { width: 9.5em; font-size: 1.5rem; letter-spacing: .12em; text-align: center; font-variant-numeric: tabular-nums; }
+.sign-form { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.sign-form .field { flex: 1 1 14rem; max-width: 24rem; }
 /* Settings: the categories in a list, the chosen one beside it (on a phone, one after the other), as on the console. */
 .settings { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); padding: 8px 0 40px; }
 @media (min-width: 56.25rem) { .settings { grid-template-columns: 18.75rem minmax(0, 1fr); gap: 48px; } }

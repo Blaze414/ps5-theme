@@ -72,7 +72,7 @@ function sectionStatus(id) {
   if (!aspectAssets(asp).length) return "None on this firmware";
   const n = aspectReplaced(asp);
   const ui = id === "sounds" && uiSoundsLast && uiSoundsLast.id === state.editId ? uiSoundsLast.replaced : 0;
-  const total = n + ui;
+  const total = n + ui + (id === "animations" ? movingChanged() : 0);
   return total ? `${total} changed` : aspectOn(asp) ? "Changed" : "Console's own";
 }
 

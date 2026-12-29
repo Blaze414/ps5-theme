@@ -10,5 +10,5 @@ docker build -q --platform linux/amd64 -f tests/host/Dockerfile --target full -t
 guard=${GUARD:-src/fsguard.c}
 exec docker run --rm --platform linux/amd64 -v "$PWD:/w:ro" -e GUARD="$guard" -e SECONDS_TO_RACE="${SECONDS_TO_RACE:-20}" \
   ps5-theme-host-test sh -c 'cp -r /w /tmp/w && cd /tmp/w &&
-    cc -std=gnu11 -D_GNU_SOURCE -O1 -g -Isrc -Wall -Wextra -Wno-unused-parameter -o /tmp/race tests/fsguard/race.c "$GUARD" -lpthread &&
+    cc -std=gnu11 -D_GNU_SOURCE -O1 -g -Isrc -include config.h -include fsguard.h -include log.h -Wall -Wextra -Wno-unused-parameter -o /tmp/race tests/fsguard/race.c "$GUARD" -lpthread &&
     /tmp/race "$SECONDS_TO_RACE"'

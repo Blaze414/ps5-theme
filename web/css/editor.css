@@ -6,7 +6,7 @@
 .savebar {
   position: sticky; bottom: 16px; z-index: 30; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   margin-top: 20px; padding: 10px 12px 10px 22px; border-radius: 28px;
-  background: rgba(32, 35, 44, .94); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  background: rgb(32, 35, 44);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 14px 36px rgba(0, 0, 0, .5);
 }
 .savebar .text { flex: 1; min-width: 180px; }
@@ -18,7 +18,7 @@
 .cover-panel h2 { font-size: 1.125rem; font-weight: 500; }
 .cover-panel .sub { color: var(--muted); font-size: .875rem; }
 .cover-panel .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
-.aspect { background: var(--surface); border-radius: var(--radius-lg); overflow: hidden; }
+.aspect { background: var(--surface); border-radius: var(--radius-lg); overflow: hidden; overflow: clip; }   /* clip: #mv-bar stays in view */
 .aspect-head { display: flex; align-items: center; gap: 16px; padding: 16px 20px; flex-wrap: wrap; }
 .aspect-head .text { flex: 1; min-width: 200px; }
 .aspect-head .sub { color: var(--muted); font-size: .875rem; }
@@ -83,7 +83,8 @@
 @media (max-width: 37.5rem) {
   .row-item { grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: row; gap: 10px 12px; }   /* the picture beside the name */
   .row-item .acts { grid-column: 1 / -1; justify-content: flex-start; }   /* the buttons under them */
-  .rows .row-item .file, .rows .row-item .dir { white-space: normal; overflow-wrap: anywhere; }   /* a long name wraps instead of widening the part */
+  .row-item .strip:has(> :nth-child(2)) { grid-column: 1 / -1; }   /* and several pictures: beside it they left the name one letter wide */
+  .rows .row-item .file, .rows .row-item .dir { white-space: normal; overflow: visible; overflow-wrap: anywhere; }   /* a long name wraps instead of widening the part */
 }
 audio { height: 36px; max-width: 100%; }
 
@@ -121,6 +122,16 @@ audio { height: 36px; max-width: 100%; }
 .cc-icon.replaced::after { content: ""; position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
 .cc-icon[aria-pressed="true"] { background: var(--surface-hover); box-shadow: inset 0 0 0 2px var(--text); }
 .cc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; margin-bottom: 8px; border-radius: var(--radius); background: var(--surface-strong); }
+.mv-icons .cc-icon img { width: 48px; height: 48px; object-fit: contain; }
+.mv-icons .cc-icon.light img, .mv-thumb.light { background: #d9dbe0; border-radius: 8px; }
+#mv-bar { position: sticky; top: 80px; z-index: 2; background: #35363b; box-shadow: 0 8px 20px rgb(0 0 0 / .35); }   /* stays while the icons below are looked through */
+.mv-thumb { width: 72px; height: 72px; }
+.mv-thumb img { width: 100%; height: 100%; object-fit: contain; }
+#mv-bar .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.mv-motions { flex: 1 0 100%; margin: 4px 0 0; }
+.opts.mv-motions { grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); }
+.opts.mv-motions .opt { justify-items: center; }
+.opts.mv-motions .opt::after { display: none; }   /* the outline says which; a tick would cover the word */
 .cc-bar .text { flex: 1 1 12rem; display: flex; flex-direction: column; min-width: 0; }
 .cc-bar .text span { color: var(--muted); font-size: .875rem; }
 /* The drawing cut to its lower part and enlarged: the icons are small in the whole screen. */

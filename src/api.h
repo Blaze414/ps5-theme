@@ -46,6 +46,11 @@ const char *shown_preview(const char *id, char *path, size_t size, long long *mt
 void api_put_icon_style(request_t *req);
 void api_post_icon_style(request_t *req);
 void api_get_icon_style(request_t *req);
+
+/* gamebg.c: one background for every game and app. */
+void api_get_game_bg(request_t *req);
+void api_put_game_bg(request_t *req);
+void api_delete_game_bg(request_t *req);
 int  style_title_ok(const char *t);   /* a title ID the style may name */
 
 /* api_mix.c: Mix and match. */
@@ -86,6 +91,11 @@ void api_set_access(request_t *req);
 void api_forget_device(request_t *req);
 void api_settings(request_t *req);
 void api_set_setting(request_t *req);
+void api_signing(request_t *req);
+void api_sign_as(request_t *req);         /* ?name= */
+void api_sign_off(request_t *req);
+void api_sign_export(request_t *req);     /* ?digest= */
+void api_sign_check(request_t *req);      /* ?digest=&name=&key=&sig= */
 void api_software(request_t *req);           /* ?app=<the app's version> */
 void api_software_check(request_t *req);     /* ?auto=1: only when it is time to */
 void api_software_install(request_t *req);   /* ?app=<the app's version>, when the app asks */

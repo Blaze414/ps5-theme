@@ -11,6 +11,7 @@
 #include "fsguard.h"
 #include "log.h"
 #include "prefs.h"
+#include "store.h"
 
 /* The main thread applies; the web threads ask how it is going and choose themes. state_lock guards what both
    read; themes_mutex is themes_lock (status.h). */
@@ -20,6 +21,7 @@ static char applied[128];        /* theme currently mounted, "" if stock */
 static char applying[128];       /* theme being applied, "" when idle */
 static int  progress_pct = -1;   /* how far the apply is, -1 when idle */
 static char progress_text[128];  /* what it is doing, in plain words */
+static int  results;             /* how many there have been */
 static char result[RESULT_MAX];  /* outcome of the last apply, for the UI */
 static atomic_int reapply_requested;
 /* An apply asked for by the icon styler or the page's own styling of new icons (reapply_quietly): said once on the
@@ -70,34 +72,19 @@ set_progress(int pct, const char *fmt, ...) {
   }
 }
 
-int
-apply_progress(char *text, size_t size) {
-  pthread_mutex_lock(&state_lock);
-  int pct = progress_pct;
-  snprintf(text, size, "%s", progress_text);
-  pthread_mutex_unlock(&state_lock);
-  return pct;
-}
-
 void
 set_result(const char *fmt, ...) {
   va_list ap;
   pthread_mutex_lock(&state_lock);
   va_start(ap, fmt);
   vsnprintf(result, sizeof(result), fmt, ap);
+  results++;
   va_end(ap);
   pthread_mutex_unlock(&state_lock);
 }
 
 void themes_lock(void)   { pthread_mutex_lock(&themes_mutex); }
 void themes_unlock(void) { pthread_mutex_unlock(&themes_mutex); }
-
-void
-last_result(char *out, size_t size) {
-  pthread_mutex_lock(&state_lock);
-  snprintf(out, size, "%s", result);
-  pthread_mutex_unlock(&state_lock);
-}
 
 int
 applied_theme(char *out, size_t size) {
@@ -111,8 +98,21 @@ int
 applying_theme(char *out, size_t size) {
   pthread_mutex_lock(&state_lock);
   snprintf(out, size, "%s", applying);
+  int busy = out[0] || progress_pct >= 0;
   pthread_mutex_unlock(&state_lock);
-  return out[0] != 0;
+  return busy;
+}
+
+void
+apply_state(apply_state_t *s) {
+  pthread_mutex_lock(&state_lock);
+  snprintf(s->applied, sizeof(s->applied), "%s", applied);
+  snprintf(s->applying, sizeof(s->applying), "%s", applying);
+  s->percent = progress_pct;
+  snprintf(s->step, sizeof(s->step), "%s", progress_text);
+  s->results = results;
+  snprintf(s->result, sizeof(s->result), "%s", result);
+  pthread_mutex_unlock(&state_lock);
 }
 
 /* ---------------- selection ---------------- */
@@ -162,6 +162,15 @@ write_active(const char *name) {
   return 0;
 }
 
+int
+apply_must_wait(const char *id) {
+  char busy[128];
+  if(pthread_mutex_trylock(&themes_mutex)) return 1;   /* (a Save, a Discard or an apply under way) */
+  int wait = theme_unsaved(id) || atomic_load(&reapply_requested) || applying_theme(busy, sizeof(busy));
+  themes_unlock();
+  return wait;
+}
+
 /* ---------------- the main thread's side of an apply ---------------- */
 
 int
@@ -175,9 +184,10 @@ status_take_request(void) {
 void
 status_apply_begins(const char *theme, int shown) {
   pthread_mutex_lock(&state_lock);
-  applied[0] = 0;
+  if(theme[0]) applied[0] = 0;   /* (one being taken off stays the applied one until it is off) */
   snprintf(applying, sizeof(applying), "%s", theme);
-  progress_pct = -1;
+  progress_pct = theme[0] ? -1 : 0;
+  snprintf(progress_text, sizeof(progress_text), "%s", theme[0] ? "" : "Taking the theme off");
   int noted = theme[0] && quiet_note[0] && !strcmp(quiet_theme, theme);
   if(quiet_note[0] && !noted) log_msg("not said, as '%s' is applied instead: %s", theme[0] ? theme : "none", quiet_note);
   snprintf(apply_note, sizeof(apply_note), "%s", noted ? quiet_note : "");
@@ -196,7 +206,8 @@ void
 status_apply_ends(const char *theme, int ok) {
   pthread_mutex_lock(&state_lock);
   if(ok) snprintf(applied, sizeof(applied), "%s", theme);
-  applying[0] = 0;
+  applying[0] = progress_text[0] = 0;
+  progress_pct = -1;
   pthread_mutex_unlock(&state_lock);
   if(!ok && apply_note[0]) log_msg("not said, as the apply didn't finish: %s", apply_note);
   apply_note[0] = 0;

@@ -18,10 +18,12 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <sys/mman.h>
 #include <sys/stat.h>
 
 #include "fsguard.h"
 #include "media.h"
+#include "platform.h"
 
 
 #define MAX_COMPRESSED  (128ull << 20)
@@ -34,6 +36,41 @@ le32(const uint8_t *p) {
 }
 
 
+/* Whole files and decoded pictures, up to tens of MB each. Mapped, not from malloc, which keeps what each web worker
+   freed for that worker: 8 of them came to hold 130 MB between them (2.21, on
+   the Linux test build). A page before the bytes keeps the length. */
+#define BIG_HEAD 16384   /* the PS5's page */
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define BIG_MALLOC 1     /* (so the sanitizer sees a read or write past the end) */
+#endif
+#elif defined(__SANITIZE_ADDRESS__)
+#define BIG_MALLOC 1
+#endif
+
+void *
+big_alloc(size_t n) {
+#ifdef BIG_MALLOC
+  return malloc(n);
+#else
+  if(n > SIZE_MAX - BIG_HEAD) return NULL;
+  uint8_t *p = mmap(NULL, n + BIG_HEAD, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if(p == MAP_FAILED) return NULL;
+  *(size_t *)p = n + BIG_HEAD;
+  return p + BIG_HEAD;
+#endif
+}
+
+void
+big_free(void *b) {
+#ifdef BIG_MALLOC
+  free(b);
+#else
+  if(b) munmap((uint8_t *)b - BIG_HEAD, *(size_t *)((uint8_t *)b - BIG_HEAD));
+#endif
+}
+
+
 static uint8_t *
 read_all(const char *path, size_t max, size_t *len) {
   struct stat st;
@@ -43,7 +80,7 @@ read_all(const char *path, size_t max, size_t *len) {
     close(fd);
     return NULL;
   }
-  uint8_t *b = malloc((size_t)st.st_size);
+  uint8_t *b = big_alloc((size_t)st.st_size);
   size_t got = 0;
   while(b && got < (size_t)st.st_size) {
     ssize_t n = read(fd, b + got, (size_t)st.st_size - got);
@@ -52,7 +89,7 @@ read_all(const char *path, size_t max, size_t *len) {
   }
   close(fd);
   if(!b || got != (size_t)st.st_size) {
-    free(b);
+    big_free(b);
     return NULL;
   }
   *len = got;
@@ -173,7 +210,7 @@ texture_frame_head(const char *path, uint8_t out[16]) {
 }
 
 
-/* A texture file's decoded DDS bytes (caller frees), at most `max_decoded`
+/* A texture file's decoded DDS bytes (big_free them), at most `max_decoded`
    of them: a file declaring more is refused before anything is allocated
    for it (*too_big, if given, says so). zstd is recognised by its magic
    bytes, not the file name (uploads arrive as .part files). *compressed
@@ -189,14 +226,14 @@ load_decoded(const char *path, size_t max_decoded, size_t *len, int *compressed,
   if(!*compressed) {
     if(flen > max_decoded) {
       if(too_big) *too_big = 1;
-      free(file);
+      big_free(file);
       return NULL;
     }
     *len = flen;
     return file;
   }
   if(flen > MAX_COMPRESSED) {
-    free(file);
+    big_free(file);
     return NULL;
   }
   /* The content size is optional in zstd frames (the console's own files
@@ -204,23 +241,23 @@ load_decoded(const char *path, size_t max_decoded, size_t *len, int *compressed,
   int64_t size = zstd_content_size(file, flen);
   if(size == 0 || (size > 0 && (uint64_t)size > max_decoded)) {
     if(too_big && size > 0) *too_big = 1;
-    free(file);
+    big_free(file);
     return NULL;
   }
   size_t cap = size > 0 ? (size_t)size : (16u << 20 < max_decoded ? 16u << 20 : max_decoded);
   for(;;) {
-    uint8_t *out = malloc(cap);
+    uint8_t *out = big_alloc(cap);
     int64_t n = out ? zstd_decompress(file, flen, out, cap) : -1;
     if(n > 0 && (size < 0 || n == size)) {
-      free(file);
+      big_free(file);
       *len = (size_t)n;
       return out;
     }
-    free(out);
+    big_free(out);
     if(size > 0 || cap >= max_decoded) break;
     cap = cap * 2 < max_decoded ? cap * 2 : max_decoded;
   }
-  free(file);
+  big_free(file);
   return NULL;
 }
 
@@ -315,7 +352,7 @@ texture_info(const char *path, texture_info_t *t, uint8_t header[148], int *zstd
   if(zstd) *zstd = compressed;
   int rc = texture_parse(d, len, t);
   if(!rc && header) memcpy(header, d, t->header_len);
-  free(d);
+  big_free(d);
   return rc;
 }
 
@@ -331,10 +368,10 @@ texture_validate(const char *cand, const char *stock, char *why, size_t len) {
   size_t sfl;
   uint8_t *sraw = read_all(stock, MAX_DECODED, &sfl);
   if(sraw) frame_of(sraw, sfl, &sf);
-  free(sraw);
+  big_free(sraw);
   uint8_t *s = texture_load(stock, &sl, &sz);
   if(!s || texture_parse(s, sl, &st)) {
-    free(s);
+    big_free(s);
     snprintf(why, len, "cannot read the system texture to compare against");
     return -1;
   }
@@ -343,7 +380,7 @@ texture_validate(const char *cand, const char *stock, char *why, size_t len) {
   int too_big;
   uint8_t *c = load_decoded(cand, sl, &cl, &cz, &too_big, &cf);
   if(!c) {
-    free(s);
+    big_free(s);
     if(too_big) snprintf(why, len, "texture is larger than the system texture (%zu bytes unpacked)", sl);
     else snprintf(why, len, sz ? "not a valid zstd-compressed texture" : "not a readable texture");
     return -1;
@@ -384,8 +421,8 @@ texture_validate(const char *cand, const char *stock, char *why, size_t len) {
       bad = 1;
     }
   }
-  free(s);
-  free(c);
+  big_free(s);
+  big_free(c);
   return bad ? -1 : 0;
 }
 
@@ -542,7 +579,7 @@ texture_preview_mem(const uint8_t *d, size_t len, uint32_t want, uint8_t **rgba,
   while(s > 1 && (t.width + s - 1) / s < want) s /= 2;
   while(s < 4 && (uint64_t)((t.width + s - 1) / s) * ((t.height + s - 1) / s) > PICTURE_MAX_PIXELS) s *= 2;
   uint32_t w = (t.width + s - 1) / s, h = (t.height + s - 1) / s, per = 4 / s;
-  uint8_t *out = malloc((size_t)w * h * 4);
+  uint8_t *out = big_alloc((size_t)w * h * 4);
   if(!out) return -1;
   const uint8_t *data = d + t.header_len;   /* the first mip of the first layer */
   uint8_t px[64];
@@ -591,7 +628,7 @@ texture_preview(const char *path, uint32_t want, uint8_t **rgba, uint32_t *w, ui
   uint8_t *d = texture_load(path, &len, &compressed);
   if(!d) return -1;
   int rc = texture_preview_mem(d, len, want, rgba, w, h);
-  free(d);
+  big_free(d);
   return rc;
 }
 

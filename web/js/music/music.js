@@ -34,7 +34,7 @@ function themePart(t) {
 }
 
 function fmtClock(sec) {
-  const s = Math.max(0, sec), m = Math.floor(s / 60);
+  const s = Math.round(Math.max(0, sec) * 10) / 10, m = Math.floor(s / 60);   /* (59.97 is 1:00.0, not 0:60.0) */
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 }
 

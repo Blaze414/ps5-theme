@@ -27,6 +27,7 @@ function sqliteTable(bytes, prefix) {
     let n, q;
     [n, q] = varint(u8, p);
     [, q] = varint(u8, q);   /* (the row's id) */
+    if (n > u8.length) throw new Error("the database is cut short");   /* (never room for more than the file holds) */
     const max = usable - 35;
     if (n <= max) return u8.subarray(q, q + n);
     const min = Math.floor((usable - 12) * 32 / 255) - 23, k = min + (n - min) % (usable - 4), here = k <= max ? k : min;

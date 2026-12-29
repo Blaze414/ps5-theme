@@ -43,9 +43,8 @@ extern const char build_seal[];
 
 int
 version_value(const char *v) {
-  int major = 0, minor = 0, n = 0;
-  if(sscanf(v, "%d.%2d%n", &major, &minor, &n) != 2 || n != 4 || major < 0 || major > 9) return -1;
-  return major * 100 + minor;
+  for(int i = 0; i < 4; i++) if(i == 1 ? v[i] != '.' : v[i] < '0' || v[i] > '9') return -1;
+  return (v[0] - '0') * 100 + (v[2] - '0') * 10 + v[3] - '0';
 }
 
 

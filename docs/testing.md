@@ -7,7 +7,7 @@ tests/host/run.sh
 ```
 
 Builds the real plugin sources for Linux with AddressSanitizer and UBSan and
-runs 93 end-to-end tests against a fake console tree in a privileged
+runs 109 end-to-end tests against a fake console tree in a privileged
 container. GitHub Actions runs them on every push and pull request, with
 mounts emulated and under ThreadSanitizer too, along with the codec checks
 and the fuzzing below (see [Building](building.md#continuous-integration)).
@@ -73,6 +73,12 @@ To try a release on a console of your own, see
   second; with its exit not reported as an event, the plugin doesn't spin
   and still takes everything out within a second; with a mount of the
   system's over one of ours, only what is exactly ours comes off;
+- the console going down with a theme on (since 2.23): the next start leaves
+  it off, offers it back and keeps the log up to then in a report that a
+  second crash doesn't change; never after a restart, a stop, the plugin
+  alone being ended, or on a console whose warning was never seen; the home
+  screen crashing three times within a day takes the theme down, and rests
+  don't count;
 - the plugin crashing with a theme applied: its overlays out of the home
   screen's sandbox before it exits, and the report saying so;
 - your own picture inside a vector icon, a home screen tile icon numbered
@@ -112,7 +118,8 @@ To try a release on a console of your own, see
   and no hand-over to a copy that has gone; a damaged or unsealed copy never
   started, and the newest good one taken instead; a new version that dies
   before it has proved itself leaving the installed copies alone and not
-  started again until put there anew; a file changed after it was checked
+  started again until put there anew; one that takes 45 seconds to come up
+  not called failed, and sent only once; a file changed after it was checked
   making no difference; older copies installed in etaHEN's folder and in
   both of Payload Manager's layouts (`payloads/<name>/` and
   `payloads/local/<name>/`) replaced by the running version, with
@@ -202,6 +209,19 @@ To try a release on a console of your own, see
   sent, anything but one JSON object in UTF-8 text refused, undone by
   Discard, copied by a duplicate;
 - apply progress;
+- broken files: for each of the twelve kinds a theme can replace, the system's
+  own file accepted, then cut short in nine places, emptied, filled with
+  zeros or noise, or swapped for another kind, and each refused; JPEGs with
+  codes that don't exist, blocks or passes missing, or tables that aren't there;
+- one background for every game: the file the console reads, with that game's own header; a hand-picked one kept,
+  another picture, off and Discard, a game installed later, a size it has no texture for, and more games than
+  the folder limit;
+- the interface's moving icons: files the page makes accepted, with each
+  frame's pixels read back; another number of frames, other times, a frame
+  elsewhere or damaged data refused;
+- signed exports: the signature checked with OpenSSL; a changed list, name,
+  key or signature refused; the key not readable through the manager; another
+  key under a known name pointed out; an export read by 2.17's page too;
 - SVG pictures: five built the ways the console's own are (a drawing tool's
   comments and gradients, masks, `<use>`, class style rules, a drop shadow,
   an embedded PNG, names in Japanese) accepted; scripts in any case and in
@@ -234,7 +254,7 @@ tests/host/run.sh tsan
 
 The same suite against a ThreadSanitizer build of the plugin, which stops at
 the first data race between its threads (the engine, the web listener and
-its four workers, the tile installer and the icon styler). It builds for the
+its eight workers, the tile installer and the icon styler). It builds for the
 machine's own architecture (ThreadSanitizer can't run under the x86-64
 emulation Docker uses on an Apple Silicon Mac; the plugin's code is
 portable). On 29 October 2026 every test passed under it, natively on ARM64,
@@ -247,6 +267,34 @@ tests/host/run.sh serve
 
 Runs the plugin with a fake console at `http://localhost:18095`, for trying
 the manager in a browser.
+
+```bash
+tests/unit/run.sh        # with AddressSanitizer and UBSan
+tests/unit/run.sh tsan   # with ThreadSanitizer
+tests/unit/run.sh cov    # and which lines and functions ran, file by file
+tests/unit/run.sh web    # the manager's page, in Node
+```
+
+The unit tests: a program for each module (`tests/unit/test_<module>.c`), which includes the module's own source, so
+its private functions are called too, and links the rest of the plugin. They cover what a whole run can't bring about
+at will: a disk that fails at each write, a table that can't be read or is full, memory that runs out, a number at each
+limit, a file cut at each length or changed at each byte, and several threads in one function at once. `main.c` has
+none (the end-to-end tests start it), and `platform_ps5.c` can't run off the console.
+
+`web.js` loads the page's scripts in the order `web/index.html` lists them, with a stand-in for the browser, and
+tests what needs no real one: the readers of zips, databases, interface files, PNGs and WAVs (each also cut short and
+damaged), the encoders, the music joins, the choices and the requests.
+
+```bash
+tests/host/run.sh serve   # in one terminal; then, in another:
+NOTES='docker exec <its container> cat /tmp/notifications.txt' \
+  BROWSER=/path/to/a/chromium node tests/unit/page.mjs http://localhost:18095
+```
+
+The page in a real browser (Node 22 or newer): let in with the console's code, a file of every kind put everywhere one
+can go, every kind of button pressed on every page, exports read back, damaged files refused, every page at a phone's
+size, the console going away and coming back. Any error the page throws fails it. It changes everything on the console
+it is given, so it refuses any address but this computer's. The CI doesn't run it.
 
 ```bash
 tests/atrac9/run.sh
@@ -272,8 +320,11 @@ others write, append, rename, link, copy, make folders and delete through it
 with the guard's functions, for 20 seconds (`SECONDS_TO_RACE`). Nothing
 outside may be made, changed or deleted. With `GUARD=<file>` it is built
 against another copy of the guard: the one before 1.88 lets files out within
-seconds (in one run of 15 seconds, four files made outside and one deleted;
-the 1.88 guard, about 280,000 operations and nothing touched).
+seconds (in one run of 10 seconds, files made outside and one deleted), while
+2.23's did 758,000 operations over 5.5 million swaps in 25 seconds with
+nothing outside touched. Until 2.23 this test proved little: the guard made
+the folder anew while it was away, and the swaps stopped after the first few.
+The two now change places in one step, and too few swaps fail the test.
 
 `tests/zstd/run.sh` checks the plugin's zstd decoder against the reference
 `zstd` tool.
@@ -283,7 +334,7 @@ tests/fuzz/run.sh
 ```
 
 Fuzzes the plugin's parsers (zstd, DDS textures, ATRAC9, WAV, image headers,
-JSON, SVG, PNG pictures with the plugin's inflate, interface resource files)
+whole pictures, MP4 videos, SVG, PNG pictures with the plugin's inflate, interface resource files)
 with libFuzzer, AddressSanitizer and UBSan, 60 seconds each by default
 (`FUZZ_SECONDS` changes it; the CI gives each 30 on every push). Inputs
 that crash or hang are saved in `tests/fuzz/out/`.

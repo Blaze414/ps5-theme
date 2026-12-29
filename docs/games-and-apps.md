@@ -52,6 +52,33 @@ and **Apply**. **No theme** in the library takes the whole theme off.
   game and app icons safely](challenges.md#changing-game-and-app-icons-safely) explains
   how.
 
+## One background for every game
+
+Instead of each game's own picture behind the home screen while it is selected, a theme can show one
+for all of them (since 2.20). In **Games and apps**, under **Background behind games and apps**, choose:
+
+- **Each one's own:** as the console has it.
+- **The theme's background:** the one from the theme's **Background** part. Change that later and the
+  games' is made again at the next **Save**.
+- **A picture of yours:** any picture; it is cut to the screen's shape as the theme's other pictures are.
+
+Then press **Save** and **Apply**, and use rest mode if the console says to.
+
+- **A background you gave one game by hand** stays. That is also how to leave a game out.
+- **Games installed later** get it by themselves about 2 minutes after the install, while the theme is applied.
+  While the theme has unsaved changes they wait until you save or discard them.
+- **Updates:** a game can't be updated while the theme shows a picture over its own. Choose **No theme**,
+  update, then apply the theme again.
+- **Room:** the console keeps copies of each of those games' pictures: about 1.1 GB for the 22 games and apps of the
+  console it was measured on, half of it there already with an icon style on. The page says how much is needed, and
+  doesn't start without the room.
+- **What it leaves out:** games without a background texture (`pic0.dds`), which show the console's own or a
+  plain picture, and games past the 256 folders a theme can change. The result of the apply says how many.
+- An exported theme carries your picture, but never the switch: whoever imports it chooses for their own games.
+- **Mix and match** carries it, as a part of its own: a picture of yours comes along, and "the theme's background" is
+  the new theme's.
+- Worked out on firmware 13.42. Other firmware may read its games' pictures another way.
+
 ## One look for every icon: Icon style
 
 ![Icon style: the shapes drawn on the theme's background, the size of the icon, what is behind it, games and apps, and the console's own tiles, each drawn as it will look](screenshots/icon-style.png)
@@ -91,7 +118,8 @@ console's own home screen tiles too (since 1.74).
   theme again, even with a game open. The console says so by the game's
   name, once when it sees the install and once when the icon is in place.
   The manager, if open, shows the new game at once and does the same; it
-  also styles any the console couldn't.
+  also styles any the console couldn't. While the theme has unsaved changes,
+  new games wait until you save or discard them.
 - **A styled icon the page had lost track of** (before 1.71) is recognised
   and counted as the style's again, so styling again never puts it inside a
   second shape.

@@ -11,9 +11,13 @@ const LOOK_NAMES = { default: "Default look", ps: "PlayStation", ps2: "PlayStati
 
 let pvLooksArt = new Set();   /* the looks the theme has artwork for */
 let pvState = { look: "default", view: "home" };
+const pvHeld = [];   /* the pictures waiting while the preview is open, and their addresses */
 function previewClose() {
   const ov = $("#pv-overlay");
   if (ov) ov.remove();
+  for (const [img, src] of pvHeld.splice(0)) if (img.isConnected) img.src = src;
+  pvShown = null;
+  homePicsLater();
   document.removeEventListener("keydown", previewKey);
 }
 function previewKey(e) {
@@ -69,6 +73,8 @@ async function openPreview() {
       <p class="pv-note" id="pv-note"></p>
     </div>`;
   document.body.append(ov);
+  /* The browser reads six files at a time: the pictures of the page behind wait, or the preview would wait for them */
+  for (const img of view.querySelectorAll("img[src]")) if (!img.complete) pvHeld.push([img, img.getAttribute("src")]), img.removeAttribute("src");
   ov.addEventListener("click", e => { if (e.target === ov) previewClose(); else previewHomeClick(e); });
   document.addEventListener("keydown", previewKey);
   await previewRender(state.editId);
@@ -95,14 +101,24 @@ function previewHint() {
 }
 
 /* Draws the view the preview shows: the home screen, or the Control Center over it. */
-let pvSeq = 0;
+let pvSeq = 0, pvShown = null;   /* the home screen as last drawn: { id, look, scene } */
 async function previewDraw(id) {
-  const seq = ++pvSeq, files = state.files, view = pvState.view;
+  const seq = ++pvSeq, files = state.files, view = pvState.view, stageNow = $("#pv-stage");
+  /* Another tile of the row shown: it moves at once, over the background there is, and its own comes in when read.
+     Moving on before that (an arrow key held) reads none of the ones passed. */
+  const had = pvShown, drawn = stageNow && stageNow.querySelector("canvas.hs:not(.cc)");
+  if (view === "home" && drawn && had && had.id === id && had.look === pvState.look && had.scene.tab === pvState.tab && had.scene.tiles[pvState.focus]) {
+    const focus = pvState.focus;
+    pvHome = homeScreenDraw(drawn.getContext("2d"), { ...had.scene, focus, clock: hsClock(), hub: had.scene.hubOf(had.scene.tiles[focus].id) });
+    await new Promise(r => setTimeout(r, 90));
+    if (seq !== pvSeq) return;
+  }
   if (!pvState.tab) {
     await loadAssets();
     Object.assign(pvState, homeCardView(await homeRows(), files, homeIndex()));   /* where the theme's card looks */
   }
-  const where = { tab: pvState.tab, focus: pvState.focus, look: pvState.look };
+  const where = { tab: pvState.tab, focus: pvState.focus, look: pvState.look,
+    width: stageWidth(stageNow) };
   const scene = view === "cc" ? await ccScene(id, files, where) : await homeScene(id, files, where);
   const stage = $("#pv-stage");
   if (seq !== pvSeq || !stage || !$("#pv-overlay") || state.editId !== id || pvState.view !== view) return;
@@ -124,6 +140,7 @@ async function previewDraw(id) {
   const sel = home.tiles[home.focus];
   c.setAttribute("aria-label", `The home screen: ${pvState.tab === "media" ? "Media" : "Games"}${sel ? `, ${sel.name} selected` : ""}`);
   pvHome = homeScreenDraw(c.getContext("2d"), scene);
+  pvShown = { id, look: pvState.look, scene };
 }
 
 function previewRender(id) {

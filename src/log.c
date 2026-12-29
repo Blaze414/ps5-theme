@@ -120,6 +120,16 @@ log_err(const char *fmt, ...) {
 }
 
 
+/* A message as one line of the log. */
+static void
+log_notified(const char *title, const char *detail) {
+  char line[1200];
+  snprintf(line, sizeof(line), "%s%s%s", title, *detail ? ": " : "", detail);
+  for(char *p = line; *p; p++) if(*p == '\n') *p = ' ';
+  log_msg("notify: %s", line);
+}
+
+
 /* A notification of two lines with the plugin's icon (plat_toast), said in the log as one. */
 void
 toast(const char *title, const char *fmt, ...) {
@@ -130,7 +140,7 @@ toast(const char *title, const char *fmt, ...) {
   vsnprintf(detail, sizeof(detail), fmt, ap);
   va_end(ap);
 
-  log_msg("notify: %s%s%s", title, *detail ? ": " : "", detail);
+  log_notified(title, detail);
   plat_toast(title, detail, TOAST_ICON);
 }
 
@@ -144,6 +154,6 @@ notify(const char *fmt, ...) {
   vsnprintf(msg, sizeof(msg), fmt, ap);
   va_end(ap);
 
-  log_msg("notify: %s", msg);
+  log_notified(msg, "");
   plat_notify(msg);
 }

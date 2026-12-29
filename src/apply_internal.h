@@ -20,6 +20,7 @@
 typedef struct plan {
   char (*rel)[PATH_MAX];
   fs_id_t *id;   /* the file that passed its check (ino 0: none taken), what is staged is checked against */
+  const char **from;   /* where it comes from if not from the theme's files (gamebg.c), while its folder is staged */
   int count, cap, skipped;
 } plan_t;
 
@@ -46,11 +47,14 @@ typedef struct stage {
 long long      mono_ms(void);
 int            plan_jobs(job_t *jobs, int *failed, int quiet);
 int            mount_overlay(const char *src, const char *on);
+int            overlay_recorded(const char *src, const char *on, const char *real);
 int            relevant_views(plat_view_t *out, int max);   /* every view of a themable folder */
 int            verify_plan(const plan_t *p, const char *theme_dir, const char *other_dir, const char *what);
 /* The applied theme: its name ("" when none), and its verified stage folder for a real folder (NULL if none). */
 const char    *live_theme_name(void);
 const stage_t *live_stage_for(const char *real);
 int            live_stage_count(void);
+
+#define UNMOUNT_TRIES 15   /* 200 ms apart: an overlay in use can be let go of soon */
 
 #endif

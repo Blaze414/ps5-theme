@@ -21,6 +21,7 @@ How themes reach the console without writing the system, and why it is built thi
 - [Interface pictures in resource files](#interface-pictures-in-resource-files)
 - [Overlays still in use](#overlays-still-in-use)
 - [When the interface keeps restarting](#when-the-interface-keeps-restarting)
+- [After a crash of the console](#after-a-crash-of-the-console)
 - [The console's own pictures in the manager](#the-consoles-own-pictures-in-the-manager)
 - [Icons styled in the background](#icons-styled-in-the-background)
 - [Preview pictures](#preview-pictures)
@@ -36,7 +37,7 @@ How themes reach the console without writing the system, and why it is built thi
             │  HTTP on port 8095 (web manager + JSON API)
             ▼
  ┌──────────────────────── ps5-theme (etaHEN plugin) ──────────────────────────┐
- │  web server (listener + 4 workers)  ──►  /data/ps5-theme/themes/<id>/       │
+ │  web server (listener + 8 workers)  ──►  /data/ps5-theme/themes/<id>/       │
  │        │ selection                         theme files, music, pictures     │
  │        ▼                                                                    │
  │  theme engine ──► stock copy (once per firmware) ──► linked stage folders   │
@@ -238,17 +239,16 @@ applied:
 
 | Kind | Rule |
 |---|---|
-| PNG / JPEG / WebP | Same format and exact pixel size, so every display resolution stays correct |
+| PNG / JPEG / WebP | Same format and exact pixel size, so every display resolution stays correct. Since 2.18 the whole file is checked too: a PNG's image data is unpacked, every frame of an animated one included; every block of a JPEG is decoded; a WebP's structure is walked from start to end. The manager also draws any still JPEG or WebP you attach again, so the console gets the browser's own encoding, not the file's bytes. An animated PNG only where the console's own picture moves |
 | SVG | Parsed, and only the subset the console's own pictures use is accepted (since 1.88): see [SVG pictures](#svg-pictures) |
 | WAV | Same codec, sample rate, channels and bit depth |
 | AT9 (ATRAC9) | Exactly the system file's format; every block of audio unpacks cleanly; only coding features the system file itself uses; no more than twice its length |
-| Fonts | A whole TrueType or OpenType (CFF) font: tables in bounds and none twice, the tables every font needs, outlines, glyph counts and metrics that agree, and a character map covering printable ASCII. Collections and WOFF are refused |
-| JSON | Valid (depth-limited parser); same top-level type; animations keep their `w`/`h` canvas |
-| MP4 / WebM | Same container |
+| Fonts | A whole TrueType or OpenType (CFF) font: tables in bounds and none twice, the tables every font needs, outlines, glyph counts and metrics that agree, and a character map covering printable ASCII. Since 2.18 every TrueType glyph's points and parts, and a CFF table's lists, must lie inside their data. Collections and WOFF are refused |
+| MP4 | One H.264 or HEVC video track, the same codec as the system's; every box inside the file, and the tables of samples and chunks agreeing with each other and pointing inside it (since 2.18; before, only the container's first bytes) |
 | DDS / `.dds.zst` textures | Fully decoded (built-in zstd decoder, checksum verified); the DDS header must be byte-identical to the system texture and the data exactly the right length. A compressed texture must be one zstd frame that is the whole file, starting with exactly the system file's frame header (flags, window and size field), and every BC7 block must use a valid mode. A texture right in every other way but its frame header (as the pages before 1.56 wrote them) is written again with the system file's header and checksum, its picture data untouched. The console's own textures pass all of this |
-| Interface resource files (`.rco`) | The console's own file with only pictures changed: each PNG matching the console's picture in every chunk but its image data, and that data complete and sound (fully decompressed and checked); each SVG keeping the console's opening and passing the SVG check; everything else byte-identical |
+| Interface resource files (`.rco`) | The console's own file with only pictures changed: each PNG matching the console's picture in every chunk but its image data, and that data complete and sound (fully decompressed and checked). A moving picture keeps the console's number of frames, the time each shows and its looping; each frame is either where the console's is or the whole picture (since 2.19); each SVG keeping the console's opening and passing the SVG check; everything else byte-identical |
 | Games' and apps' pictures (`/user/appmeta`) | Pictures only, by the rules above; a title's `param.json`, `param.sfo` and anything else in its folder are protected |
-| Everything else | Protected: JavaScript bundles, executables, libraries and unknown types can't be replaced |
+| Everything else | Protected: JavaScript bundles, executables, libraries and unknown types can't be replaced. JSON too, since 2.18: on 13.42 every JSON file the plugin listed says how one of the console's apps starts, or describes a game or device; none is an animation |
 
 **Why:** a file in the same format as the original, with the same
 dimensions, is the kind of file the home screen already handles. Code is
@@ -295,13 +295,14 @@ The checks are about format and structure, not proof that a file is
 harmless to every decoder that reads it:
 
 - **Fully read:** ATRAC9 (every block unpacked), textures (fully decoded,
-  header compared byte for byte), JSON (parsed), WAV (chunks walked).
-- **Fonts:** the file's structure (see the table above), not its glyph
-  outlines: a font with sound tables but broken outlines would pass.
-- **Header only:** PNG, JPEG and WebP (format and pixel size; the image data
-  itself isn't decoded) and video (the container's first bytes).
-- **SVG** is checked against a list of refused constructs. That isn't a full
-  SVG sanitizer.
+  header compared byte for byte), PNG (every pixel and frame unpacked) and
+  JPEG (every block decoded), both since 2.18, SVG (parsed: see [SVG pictures](#svg-pictures)), WAV (chunks walked).
+- **Structure only:** WebP (every part in place and inside the file; the
+  compressed pixels aren't decoded; the browser opens one before it is
+  attached or imported, which stops a damaged lossless one, while almost any
+  bytes in a lossy one still make some picture), MP4 (its index, not the
+  compressed pictures) and fonts (tables and outlines, not what the glyphs'
+  own programs do, nor the layout tables GSUB, GPOS and kern).
 
 So a file can pass and still be damaged further in; the home screen's own
 decoders then decide what happens. Theme files are your own, and the likely
@@ -395,10 +396,14 @@ looked as if the plugin had forgotten the theme after a reboot.
 ## Progress reporting
 
 The engine reports its step and percentage in the status API, and the
-manager shows both. Copying (the first-time copy of the system's files, and
-a stage folder where hard links don't work) is measured in bytes copied,
-since it takes most of the time; checking is measured by overlay. The
-percentage never goes backwards.
+manager shows both. Since 2.21 every file is checked before any folder is
+copied, so the plugin knows how many bytes it has to copy when it starts, and
+the bar follows them: the first-time copy of the system's files (up to 40%),
+the check of the theme's files (10% of the bar), the copies of the folders
+that can't be reused (up to 95%), then the switch and a look at each overlay,
+which take under a second. Before, each folder had an equal share: on the
+console one folder of 342 MB, 23 of an apply's 27 seconds, was 1 of 81, and
+the bar stood at 28% for all of it. The percentage never goes backwards.
 
 ## Coming back after every start
 
@@ -468,7 +473,9 @@ as long as it runs, and the kernel releases it when the process ends.
   within those minutes), the installed copies are still the older version;
   the console starts that one, which says so once and doesn't start the new
   one again. Copying the file to the console again, or downloading it again,
-  gives it another try.
+  gives it another try. A running copy that has just started a new version
+  gives it 10 minutes to take over before it says so (since 2.24; before, less
+  than a minute, which a busy console can need just to start it).
 - It sends that program to the ELF loader on port 9021 (the standard PS5
   payload loader, which etaHEN also runs), which starts it as a new process.
 - The new copy finds the lock taken, asks the running copy's version, and if
@@ -916,6 +923,51 @@ once per apply (since 1.77; 1.76 wrote the same lines every minute, 5,800 a
 day, and pushed what mattered out of the log). The theme shows there again
 after rest mode, when the home screen's new sandbox gets its views.
 
+## After a crash of the console
+
+Since 2.23 the plugin doesn't put a theme back by itself after the console
+went down with it on. It can't prevent such a crash, and leaving the theme
+off doesn't mean the theme caused it: it keeps whatever happened from
+happening again at every start, until you say so.
+
+**How it tells.** `session` holds one line, replaced whole and written to the
+disk each time it changes: `running`; `applying` during an apply; `closing`
+from the moment the system says it is closing the home screen (rest mode, a
+restart, turning off), back to `running` with the next home screen or when
+the rest is called off; `stopped` after a hand-over or the stop tool. At the
+next start, a theme is left off when:
+
+- the line still says `running`, none of the plugin's overlays are up any
+  more (so the console has started again since), the plugin's own crash
+  handler didn't run, and the system has been seen giving that warning on
+  this console before; or
+- it says `applying`: the plugin or the console went down in the middle.
+
+A missing or damaged line tells nothing, and the theme goes back on as
+before. So does every start on a console where the warning has never been
+seen, as each normal restart would look like a crash there; on others this
+works from the first rest or restart on.
+
+**What happens then.** The choice becomes None, the console and the manager
+say why, and the manager offers the theme back (`held` keeps which one). The
+log up to then is saved as a crash report under a new name; nothing the
+plugin does writes to it again.
+
+**What it can't tell.** The power cut, the power button held, or the plugin
+killed from a payload menu before a restart also look like a crash. A crash
+in the seconds between the warning and the console being off looks normal. In
+the logs of one console from 16 to 29 December 2026, all three crashes known
+from its error history left `running`, and no restart known to be normal did.
+More sessions left it too, and why they ended isn't known: after some, the
+history has an error of the system's core service in the minutes before the
+next start; after others, nothing.
+
+**The home screen alone crashing**, slower than the count above catches: one
+that closes with no warning from the system is counted, and the third within
+24 hours takes the theme down. The count starts again with another theme, and
+when the plugin starts (after a restart or an update). Another tool that
+restarts the home screen without that warning counts too.
+
 ## The console's own pictures in the manager
 
 The manager draws the console's own pictures where a theme leaves things as
@@ -955,6 +1007,23 @@ copy of each file (`stock_path`), never a theme's.
   and matched Pillow's decoder exactly on the console's own textures (the
   four looks' pieces and the 4K background) and on the tests' fixture, whose
   result the tests pin. BC1 and 8-bit RGBA/BGRA textures are read too.
+
+## One background for every game
+
+The console reads a game's background (`pic0.dds`) each time its tile is selected: from the installation's folder
+(`/user/app/<ID>/sce_sys`) if it has one there, else from `/user/appmeta/<ID>` (matched against the console's own
+record of 22 titles on 13.42). `src/gamebg.c` keeps one texture per size with the theme, not a file per game:
+
+- **At the apply,** after the theme's own files, each installed title's `pic0.dds` gets the texture of its size, unless
+  the theme has a background for that title. A title still installing is left for later, and one of a size
+  the theme has no texture for keeps its own and is counted in the result.
+- **The header is the game's own.** The console's textures of one size differ in their first 148 bytes (depth, flags and
+  the alpha mode: five kinds among 37 files), and a replacement must have the header of what it replaces. So the
+  picture's data is kept once per header, as `<size>-<hash>.dds`, and checked against the game's file as an upload is.
+- **Over the 256-folder limit** the games that don't fit keep their own. The theme is never refused for it.
+- **Installed later:** the icon styler's thread looks for titles the last apply didn't see, waits until one has been
+  unchanged for 2 minutes, and asks for a quiet apply.
+- **Off** is the folder removed. An import never has it on: only your picture (`game-background.jpg`) is in an export.
 
 ## Icons styled in the background
 
@@ -1082,6 +1151,8 @@ A new theme made of parts of others (since 1.65).
   anything else entry by entry. The rebuilt file is uploaded like any other
   and checked by the plugin (see
   [Interface pictures in resource files](#interface-pictures-in-resource-files)).
+- **One background for every game** is made again by the page for the new theme (`carryGameBg`), from the picture kept
+  with the theme it is taken from or from the mix's own background, and checked by the plugin like any upload.
 - **The editor's choices** come along: the sections the parts use, the
   background's fit and areas, the Appearance pieces' placement, the songs'
   names.
@@ -1132,13 +1203,13 @@ downloads; the icon is the plugin's logo, written once at start as
 as the plugin starts, as etaHEN's own services link theirs, and its function
 is looked up rather than imported: on a firmware without it, or when the
 service refuses, the plain notification (`sceKernelSendNotificationRequest`)
-says the same, both lines in one.
+says the same, a line break between the two.
 
 Fewer of them, too. The plugin used to say it was starting and, two seconds
 later, that it was ready; it now says it once, when it is. After an apply it
 said "applied" and then one notification per thing to do (rest mode for the
 icons, for the font, for the artwork; the music); it now says it once,
-"Theme applied", with what to do on the second line. Stopping was said twice,
+"Theme applied: Yakuza 0", with what to do (rest mode, say) on a line of its own under it (since 2.21). Stopping was said twice,
 by the plugin and by the stop tool; the tool, which knows how it went, says
 it now. Which ones appear is chosen in the manager's
 [Settings › Notifications](manager.md#notifications); a failure is always

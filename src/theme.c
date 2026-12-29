@@ -290,9 +290,12 @@ read_ini_value(const char *path, const char *key, char *out, size_t size) {
   FILE *f = fopen(path, "r");
 
   if(!f) return -1;
+  int rest = 0;   /* the rest of a line longer than is read at once, never a line of its own */
   while(fgets(line, sizeof(line), f)) {
+    int whole = strchr(line, '\n') != NULL, skip = rest;
+    rest = !whole;
     line[strcspn(line, "\r\n")] = 0;
-    if(!strncmp(line, key, klen) && line[klen] == '=') {
+    if(!skip && !strncmp(line, key, klen) && line[klen] == '=') {
       snprintf(out, size, "%s", line + klen + 1);
       fclose(f);
       return 0;

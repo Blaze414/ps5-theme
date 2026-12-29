@@ -1363,8 +1363,9 @@ void Screen::draw(gfx::DrawList &list, float time) const
     {
         const themes::Theme *th = find(s, s->applying);
         const std::string name = s->applying.empty() ? std::string() : th ? th->name : s->applying;
-        std::string line = name.empty() ? "Starting\xe2\x80\xa6" : "Applying " + name;
-        if (s->percent >= 0)
+        const bool taking_off = name.empty() && s->percent >= 0; // (the plugin says so in its step)
+        std::string line = taking_off ? s->step + "\xe2\x80\xa6" : name.empty() ? "Starting\xe2\x80\xa6" : "Applying " + name;
+        if (s->percent >= 0 && !taking_off)
             line += "  \xc2\xb7  " + std::to_string(s->percent) + "%" + (s->step.empty() ? "" : "  \xc2\xb7  " + s->step);
         ui::paragraph(list, fonts_.regular, line, kLeft, kBottom - 14.0f, 22.0f, 1180.0f, 30.0f, t.text, 1);
         const float done = s->percent >= 0 ? static_cast<float>(s->percent) / 100.0f : 0.0f;

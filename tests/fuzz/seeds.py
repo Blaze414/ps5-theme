@@ -10,6 +10,7 @@ import zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../host"))
 from rco_fixture import Rco, hevag, palette_png, sample as rco_sample  # noqa: E402
 import font_fixture  # noqa: E402
+from media_fixture import apng, jpeg_header, jpeg_progressive, mp4, webp_header  # noqa: E402
 
 stock_dir, corpus = sys.argv[1], sys.argv[2]
 os.makedirs(stock_dir, exist_ok=True)
@@ -104,12 +105,9 @@ put("image", "webp-lossless", b"RIFF\x1a\x00\x00\x00WEBPVP8L\x0d\x00\x00\x00\x2f
 put("image", "webp-extended", b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x10\x00\x00\x00\x0f\x00\x00\x07\x00\x00")
 
 # JSON
-open(f"{stock_dir}/stock.json", "wb").write(b'{"v":"5.7","w":100,"h":100,"layers":[]}')
-put("json", "lottie", b'{"v":"5.7","w":100,"h":100,"layers":[{"ty":4,"ks":{"o":{"a":0,"k":100}}}]}')
-put("json", "array", b'[1, -2.5e3, "a\\u00e9\\n", true, false, null, {"x": []}]')
-put("json", "bom", b'\xef\xbb\xbf{"w": 100, "h": 100}')
 
 # PNG pictures checked against the console's own (a palette picture)
+open(f"{stock_dir}/stock-moving.png", "wb").write(apng(frames=4, size=(10, 8)))
 open(f"{stock_dir}/stock-palette.png", "wb").write(palette_png(20, 20))
 def png_filtered(w, h, ch, filt):
     """An 8-bit RGB (ch 3) or RGBA (ch 4) PNG whose rows use row filter `filt`."""
@@ -128,13 +126,16 @@ for ch in (3, 4):
         put("png-pixels", f"ch{ch}-filter{filt}", png_filtered(9, 7, ch, filt))
 put("png-pixels", "icon-like", png_filtered(64, 64, 3, 0))
 put("png", "same", palette_png(20, 20))
+put("png", "moving-same", apng(frames=4, size=(10, 8)))
+put("png", "moving-whole", apng(frames=4, fill=9))
 put("png", "other-pixels", palette_png(20, 20, lambda x, y: 2 * (x > y)))
 put("png", "stored", palette_png(20, 20, level=0))
 put("png", "8-bit", palette_png(20, 20, depth=8))
 
 # Interface resource files
 svg_icon = b'<svg width="128px" height="128px" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M8 8h48v48H8z"/></svg>'
-stock_rco = rco_sample(lambda w, h: png(w, h, (90, 90, 90)), lambda: svg_icon, hevag(), b'{"button.fill.enabled": 268435455}')
+stock_rco = rco_sample(lambda w, h: png(w, h, (90, 90, 90)), lambda: svg_icon, hevag(), b'{"button.fill.enabled": 268435455}',
+                      moving=apng(frames=4, size=(10, 8)))
 open(f"{stock_dir}/stock.rco", "wb").write(stock_rco)
 put("rco", "stock", stock_rco)
 put("rco", "pictures", Rco(stock_rco).replaced({("emoji_game", "src"): png(24, 24, (255, 0, 255)),
@@ -169,3 +170,19 @@ for name, data in [("cff", font_fixture.font("cff")), ("tt", font_fixture.font("
                    ("hmtx-cut", font_fixture.font(hmtx_cut=40)), ("loca-cut", font_fixture.font("tt", loca_cut=10)),
                    ("mac-map", font_fixture.font(platform=(1, 0)))]:
     put("font", name, data)
+
+# Whole pictures and videos.
+put("picture", "png", png(24, 16, (1, 2, 3)))
+put("picture", "apng", apng())
+put("picture", "palette", palette_png(16, 16))
+put("picture", "laced", b"\x89PNG\r\n\x1a\n" + b"".join(struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d)) for k, d in (
+    (b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 0, 0, 0, 1)), (b"IDAT", zlib.compress(b"".join(
+        (b"\0" + bytes(w)) * h for w, h in ((1, 1), (1, 1), (2, 1), (2, 2), (4, 2), (4, 4), (8, 4))))), (b"IEND", b""))))
+put("picture", "jpeg", jpeg_header(96, 54))
+put("picture", "jpeg-colour", jpeg_header(96, 54, comps=3))
+put("picture", "jpeg-passes", jpeg_progressive(64, 40))
+put("picture", "webp", webp_header(64, 64))
+put("video", "avc", mp4())
+put("video", "hevc", mp4(codec=b"hvc1"))
+put("font", "tt-outlines", font_fixture.font("tt", outlines=[font_fixture.simple_glyph(9), font_fixture.composite(0, 0), font_fixture.composite(1)]))
+put("font", "cid", font_fixture.font(outlines=font_fixture.cff(100, cid=True)))

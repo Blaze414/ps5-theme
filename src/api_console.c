@@ -58,7 +58,7 @@ send_picture(int fd, uint8_t *rgba, uint32_t w, uint32_t h) {
   uint8_t size[8];
   for(int i = 0; i < 4; i++) { size[i] = (uint8_t)(w >> (8 * i)); size[4 + i] = (uint8_t)(h >> (8 * i)); }
   respond_icon_after(fd, "application/octet-stream", size, sizeof(size), rgba, (size_t)w * h * 4);
-  free(rgba);
+  big_free(rgba);
 }
 #define CONCEPT_RUN   4096
 #define CONCEPT_KEEP  512     /* of a longer run, read on with this much kept */
@@ -324,7 +324,9 @@ api_get_asset(request_t *req) {
   }
   char stock[PATH_MAX];
   stock_path(asset, stock, sizeof(stock));
-  respond_file(req, stock);
+  /* The system's own files change with the firmware only: going back and forth between pages doesn't ask for each
+     picture again. A game's (/user) can change at any time. */
+  respond_file_kept(req, stock, strncmp(asset, "/system", 7) ? 0 : 600);
 }
 
 /* The manager draws its list of a theme's parts with the console's own icons (iconid_*), read from the console's
@@ -374,7 +376,7 @@ api_theme_ui_icon(request_t *req) {
   free(d);
 }
 
-/* One texture is decoded at a time: a page drawing its previews asks for many at once, and four workers decoding
+/* One texture is decoded at a time: a page drawing its previews asks for many at once, and eight workers decoding
    together would take most of the processor, and four times the memory, from whatever else the console is doing
    (a game starting, the overlays coming out as the home screen exits). */
 static int

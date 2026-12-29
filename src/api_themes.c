@@ -20,11 +20,13 @@
 #include "autostyle.h"
 #include "config.h"
 #include "fsguard.h"
+#include "gamebg.h"
 #include "http.h"
 #include "log.h"
 #include "media.h"
 #include "platform.h"
 #include "policy.h"
+#include "session.h"
 #include "status.h"
 #include "store.h"
 #include "theme.h"
@@ -155,14 +157,13 @@ theme_walk(const char *id, const char *files, int *count, strbuf_t *sb) {
 
 void
 api_status(request_t *req) {
-  char fw[16], active[128], applied[128], applying[128], ip[32], result[RESULT_MAX];
+  char fw[16], active[128], ip[32];
+  apply_state_t s;
   strbuf_t sb = {0};
 
   fw_string(fw, sizeof(fw));
   read_active(active, sizeof(active));
-  applied_theme(applied, sizeof(applied));
-  applying_theme(applying, sizeof(applying));
-  last_result(result, sizeof(result));
+  apply_state(&s);
   lan_address(ip, sizeof(ip));
 
   SB_LIT(&sb, "{\"version\":\"" PLUGIN_VERSION "\",\"fw\":");
@@ -192,20 +193,29 @@ api_status(request_t *req) {
   SB_LIT(&sb, ",\"active\":");
   sb_json_str(&sb, active);
   SB_LIT(&sb, ",\"applied\":");
-  sb_json_str(&sb, applied);
+  sb_json_str(&sb, s.applied);
   SB_LIT(&sb, ",\"applying\":");
-  sb_json_str(&sb, applying);
-  char step[128];
-  int pct = apply_progress(step, sizeof(step));
-  if(pct < 0) {
+  sb_json_str(&sb, s.applying);
+  if(s.percent < 0) {
     SB_LIT(&sb, ",\"progress\":null");
   } else {
-    sb_printf(&sb, ",\"progress\":{\"percent\":%d,\"text\":", pct);
-    sb_json_str(&sb, step);
+    sb_printf(&sb, ",\"progress\":{\"percent\":%d,\"text\":", s.percent);
+    sb_json_str(&sb, s.step);
     SB_LIT(&sb, "}");
   }
-  SB_LIT(&sb, ",\"result\":");
-  sb_json_str(&sb, result);
+  sb_printf(&sb, ",\"results\":%d,\"result\":", s.results);
+  sb_json_str(&sb, s.result);
+  /* the theme left off after a crash, for the page to offer back */
+  char held[128], why[320];
+  if(session_held(held, sizeof(held), why, sizeof(why))) {
+    SB_LIT(&sb, ",\"held\":{\"id\":");
+    sb_json_str(&sb, held);
+    SB_LIT(&sb, ",\"why\":");
+    sb_json_str(&sb, why);
+    SB_LIT(&sb, "}");
+  } else {
+    SB_LIT(&sb, ",\"held\":null");
+  }
   /* Changes when a game or app is installed or removed, or the icon styler did something: an open page reads its
      titles and the theme again. */
   char stamp[48];
@@ -234,6 +244,7 @@ api_status(request_t *req) {
       snprintf(files, sizeof(files), "%s/%s/files", THEMES_DIR, e->d_name);
       strbuf_t walked = {0};
       theme_walk(e->d_name, files, &count, &walked);
+      count += gamebg_on(e->d_name);   /* (a theme with only that has something to apply) */
 
       if(!first) SB_LIT(&sb, ",");
       first = 0;
@@ -327,6 +338,7 @@ api_create_theme(request_t *req) {
   int ok = !fs_mkdirs(path);
   snprintf(path, sizeof(path), "%s/theme.ini", dir);
   ok = ok && !fs_write_file(path, ini, n);
+  if(!ok) fs_rm_rf_under(THEMES_DIR, dir);   /* (half made, it would stand in the way of trying again) */
   themes_unlock();
 
   if(!ok) return respond_error(req->fd, 500, "could not create the theme folder");
@@ -392,6 +404,7 @@ api_apply(request_t *req) {
     }
   }
   if(write_active(id)) return respond_error(req->fd, 500, "could not save the selection");
+  session_release();
   log_msg("selection changed to %s", id);
   respond_ok(req->fd);
 }
@@ -505,12 +518,11 @@ api_save_theme(request_t *req) {
   if(had) drop_snapshot(id);
   int unchanged = !had || applied_files_unchanged(id);
   int empty = had && !unchanged && !theme_has_files(id);   /* (applying it would fail: none of its files passed) */
-  themes_unlock();
-  if(!exists) return respond_error(req->fd, 404, "no such theme");
-
   read_active(active, sizeof(active));
   int selected = !strcmp(active, id);
-  int again = selected && !unchanged && !empty && !write_active(id);
+  int again = exists && selected && !unchanged && !empty && !write_active(id);   /* (asked for before gamebg_pass can look) */
+  themes_unlock();
+  if(!exists) return respond_error(req->fd, 404, "no such theme");
   if(had) log_msg("theme %s: changes saved%s", id, again ? ", applying it again" : !selected ? ""
                   : empty ? "; nothing is left in it, so the console keeps the last one applied"
                   : unchanged ? "; the console already shows these files" : "");
@@ -534,12 +546,11 @@ api_discard_theme(request_t *req) {
   /* The console needs the theme again only if the files put back aren't the ones it shows:
      not after a change to choices, music settings or pictures it doesn't use, or one never applied. */
   int unchanged = !rc && applied_files_unchanged(id);
-  themes_unlock();
-  if(rc) return respond_error(req->fd, 500, "could not discard the changes");
-
   read_active(active, sizeof(active));
   int selected = !strcmp(active, id);
-  int again = selected && !unchanged && !write_active(id);
+  int again = !rc && selected && !unchanged && !write_active(id);   /* (as in api_save_theme) */
+  themes_unlock();
+  if(rc) return respond_error(req->fd, 500, "could not discard the changes");
   log_msg("theme %s: changes discarded%s", id, again ? ", applying it again" : selected ? "; the console already shows these files" : "");
   strbuf_t sb = {0};
   sb_printf(&sb, "{\"ok\":true,\"reapplied\":%s}", again ? "true" : "false");
@@ -548,7 +559,7 @@ api_discard_theme(request_t *req) {
 
 void
 api_duplicate_theme(request_t *req) {
-  char id[128], new_id[128], name[128], src[PATH_MAX], dst[PATH_MAX];
+  char id[128], new_id[128], name[128], src[PATH_MAX], tmp[PATH_MAX], dst[PATH_MAX];
 
   get_param(req->query, "id", id, sizeof(id));
   get_param(req->query, "new_id", new_id, sizeof(new_id));
@@ -558,12 +569,22 @@ api_duplicate_theme(request_t *req) {
   for(char *p = name; *p; p++) if(*p == '\n' || *p == '\r' || *p == '=') *p = ' ';
 
   snprintf(src, sizeof(src), "%s/%s", THEMES_DIR, id);
+  snprintf(tmp, sizeof(tmp), "%s/.mix-%s", THEMES_DIR, new_id);   /* (built hidden, as a mix is: cut off, no half a theme shows) */
   snprintf(dst, sizeof(dst), "%s/%s", THEMES_DIR, new_id);
   themes_lock();
-  int rc = fs_is_dir(dst) ? 1 : fs_link_tree(src, dst);
+  int taken = fs_is_dir(dst);
+  if(!taken) fs_rm_rf_under(THEMES_DIR, tmp);   /* left by one cut off earlier */
+  int rc = taken ? 1 : fs_link_tree(src, tmp);
   int full = rc < 0 && errno == ENOSPC;
-  if(!rc && name[0]) rc = write_theme_ini(new_id, name, NULL, NULL);
-  if(rc < 0) fs_rm_rf_under(THEMES_DIR, dst);
+  if(!rc) {
+    drop_snapshot(new_id);   /* left by a theme of the same id */
+    rc = fs_rename(tmp, dst);
+  }
+  if(!rc && name[0] && write_theme_ini(new_id, name, NULL, NULL)) {
+    fs_rm_rf_under(THEMES_DIR, dst);
+    rc = -1;
+  }
+  if(rc < 0) fs_rm_rf_under(THEMES_DIR, tmp);
   themes_unlock();
   if(rc > 0) return respond_error(req->fd, 409, "a theme with that id exists");
   if(full) return respond_error(req->fd, 507, STORAGE_FULL);

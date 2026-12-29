@@ -2,7 +2,7 @@
 #ifndef PS5_THEME_CONFIG_H
 #define PS5_THEME_CONFIG_H
 
-#define PLUGIN_VERSION "2.17"
+#define PLUGIN_VERSION "2.24"
 #define TITLE_ID       "THEM00001"
 #define WEB_PORT       8095
 
@@ -16,7 +16,10 @@
 #define UPDATE_DIR    BASE_DIR "/update"      /* drop a newer ps5-theme.elf or .plugin here */
 #define VERSIONS_DIR  BASE_DIR "/versions"    /* the build being updated to, or running, by its digest (update.c) */
 #define UPDATE_TRIAL  BASE_DIR "/update-trial"   /* the update that hasn't proved itself yet */
+#define SESSION_FILE  BASE_DIR "/session"     /* how this copy's time on the console is going (session.c) */
+#define HELD_FILE     BASE_DIR "/held"        /* the theme left off after a crash, and why */
 #define LOG_DIR       BASE_DIR "/logs"
+#define LAST_CRASH    LOG_DIR "/last-crash"   /* names the report of the plugin's own last crash, until it is said */
 #define INCOMING_DIR  BASE_DIR "/incoming"    /* uploads being received (upload.c) */
 #define LOG_FILE      LOG_DIR "/log.txt"
 #define ACTIVE_FILE   BASE_DIR "/active"

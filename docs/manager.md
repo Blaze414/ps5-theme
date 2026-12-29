@@ -55,7 +55,10 @@ The library is the home page.
   of its files (`checksums.json`), and import checks every file against it
   first: if any was changed, added or removed since the export, nothing is
   imported and the message names the file. This catches damage and edits,
-  not someone who also rewrites the list. A `.zip` without the list (exported
+  not someone who also rewrites the list, unless the theme was signed (since
+  2.18): then the message says whose signature it carries, with a short code,
+  and whether that signer is one you imported from before. A signature that
+  doesn't match refuses the theme. See [Signature](#signature). A `.zip` without the list (exported
   before 2.03, or made another way) still imports, and the message says it
   couldn't be checked. Whatever made it, the plugin checks every file it
   takes in, as it always has.
@@ -117,6 +120,8 @@ themes** (since 1.88; a form of its own before).
   and apps, and the rest (animations, video, textures and other images).
   Each list offers only the themes that have something of that part, and how
   much each has.
+- **Background behind games and apps** (since 2.20) takes the choice a theme made there: its picture, or the
+  theme's background, which in the mix is the mix's own. Without a background in the mix, games and apps keep theirs.
 - **Piece by piece** splits a part so each piece can come from its own
   theme, again as pictures: each background area (the default background,
   the Game Library, a tile's), each Appearance piece, each tile, game (by its
@@ -446,9 +451,17 @@ come in a group per look.
 - **Fonts:** replace one of the console's text fonts (the interface's own
   SST, and the Arabic, Thai, Vietnamese, Japanese, Korean and Chinese ones)
   with a TTF or OTF font of your own. See [Fonts](fonts.md) below.
-- **Animations:** JSON animation and data files. They must be valid and keep
-  their canvas size.
-- **Video:** clips in the same container (MP4 or WebM).
+- **Animations** (since 2.18): the console's pictures that move, 7 of them on
+  13.42: Astro's four emoji, the 3D audio setup's sound wave and two
+  tutorials. Use an animated PNG (APNG) of the same size; it goes in as it
+  is, and every frame is checked. A still picture works too, without moving.
+  Before 2.18 this part listed the settings the console's apps start with,
+  which can't be replaced any more.
+  Below them, since 2.19, are the
+  [interface's moving icons](#interface-icons-that-move).
+- **Video:** clips as an ordinary MP4 with the same codec as the console's
+  own: H.264, or HEVC for the setup clips. The Welcome hub's moving
+  backgrounds are under **Background**.
 - **Appearance themes:** the artwork of the PlayStation, PlayStation 2, 3
   and 4 themes in **Settings > System > Appearance > Appearance and Sound**: the Control Center's
   bottom panel and top-right corner piece, and the home screen's artwork,
@@ -460,6 +473,28 @@ come in a group per look.
   [Colours](appearance-themes.md#colours).
 - **Textures:** other system DDS textures. Any image is encoded to the
   texture's exact format and size.
+
+### Interface icons that move
+
+At the end of **Animations**, since 2.19: the 42 moving icons of
+`Sce.PlayStation.PUI_UI3.rco` (13.42): batteries charging, downloads and
+uploads, the disc, connecting to a network, the loading ring, trophies
+levelling up and so on.
+
+Pick an icon, press **Choose picture**, then how it moves: **Still**,
+**Pulse**, **Spin**, **Bounce** or **Fade**. An animated PNG of yours, of any
+size, plays its own pictures instead, spread over the console's frames a whole
+number of times so it loops cleanly. The picture at the top is what would go into the theme,
+playing; **Use it** puts it there, **Use the console's** takes it out again.
+Then apply the theme, put the console in rest mode and wake it.
+
+The console's own number of frames and the time each one shows never change,
+so an icon with 2 frames has room for 2 steps, not a smooth movement, and one
+that rests between movements still does. Some batteries are drawn from a short
+list of colours, and your picture is drawn in the nearest of those. A GIF is
+used as a still picture. A very detailed picture on an icon with many frames
+can come to more than the 8 MB one picture may have; the page says so before
+anything is sent.
 
 ### Control Center
 
@@ -494,7 +529,7 @@ It also offers a test that shows which picture is where, one file at a
 time. **Number icons** (start with these, in
 `Sce.PlayStation.PUI_UI3.rco`) or **Number all** turns each picture of that
 file into its own number on a pink square, drawn in exactly the format of
-the console's own picture. Apply the theme, then put the console in rest mode
+the console's own picture (on every frame of a moving one, since 2.19). Apply the theme, then put the console in rest mode
 and wake it: the interface reads these files when it starts. Type any number
 you see into the lookup box to find out which picture it is. **Remove** puts
 the console's own pictures back. If the interface keeps restarting with the
@@ -652,6 +687,13 @@ plugin or the page: a theme over a title's pictures keeps the console from
 writing them, which is also why an update for a styled game needs **No
 theme** first.
 
+**Background behind games and apps** (since 2.20) puts the theme's background, or a picture of yours, behind every
+game and app that has a background texture, in place of its own. One you chose by hand for a game stays. The
+page makes a texture for each size the installed games use (two on 13.42, `game-background/<size>.dds`
+in the theme) and the plugin does the rest at each apply, for games installed later too. **Save** makes them again if the
+theme's background changed since. What it needs and leaves out is in
+[One background for every game](games-and-apps.md#one-background-for-every-game).
+
 **A game installed again** (uninstalled, then installed later) gets the
 theme's pictures back by itself (since 1.70): once its install is over, the
 plugin applies the theme again, and the console says "the theme's pictures
@@ -753,11 +795,12 @@ does):
 1. **Keeping a copy of the system's files (first time only): 88 of 169 MB.**
    This happens only on the first apply on a firmware. It's the slow part,
    so it's counted in megabytes.
-2. **Preparing the theme: 120 of 300 MB.** The console's storage can't share
+2. **Checking the theme's files.** Quick when they haven't changed.
+3. **Preparing the theme: 120 of 300 MB.** The console's storage can't share
    files between folders, so a theme's folder is a full copy. It's made once
    and reused until the theme or the system's files change.
-3. **Switching to the new theme.**
-4. **Checking it on the console (11 of 15).** Every screen that shows the
+4. **Switching to the new theme.**
+5. **Checking it on the console (11 of 15).** Every screen that shows the
    theme is read back and checked.
 
 The top bar says **Applying…** until the console confirms the result. The
@@ -846,6 +889,17 @@ Whatever the choice, the manager answers only devices on your own network,
 and only when it is opened by the console's address (`http://192.168.1.20:8095`)
 or a local name, never through a name on the internet.
 
+### Signature
+
+Since 2.18: your name on the themes you export (off until you turn it on).
+Type a name and press **Sign my exports**; the console makes a key and shows
+its code, such as `3F9A-07C2-B1E4-58D6`. Tell people the code where you share
+your themes, so they can compare it with the one the import message shows.
+**Change** keeps the key and code. **Stop signing** (pressed twice) deletes
+the key; themes you already shared keep your signature, and signing again
+makes another code. What a signature does and doesn't say:
+[Security](security.md#what-isnt-covered).
+
 ### Storage
 
 What the plugin keeps on the console's storage, as one bar in parts like the
@@ -930,6 +984,14 @@ Lines worth knowing:
   the plugin styling a game installed later, or putting a reinstalled game's
   pictures back. **"theme …: applied again for 2 icon(s) the manager
   styled"**: the page's own styling of new games.
+- **"… was left off because the PS5 didn't shut down normally last time"**
+  (since 2.23): the console went down with that theme on, in a crash, a power
+  cut or with the power button held. The Library offers it back: **Put …
+  back**, or **Keep it off**. The log up to then is under **Crash reports**.
+  "… because applying it was cut short last time" is the same for one that
+  was being applied.
+- **"… was taken down: the home screen crashed 3 times within a day"** (since
+  2.23): the same as the next, for crashes further apart.
 - **"… was taken down: the console's interface kept restarting with it"**:
   the plugin took a theme off because the home screen kept crashing with it
   (it restarted 3 times within a minute, each time within 15 seconds of

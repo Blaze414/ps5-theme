@@ -43,7 +43,9 @@
 #define APP_ZIP_MAX        (64u << 20)
 #define APP_UNZIPPED_MAX   (128u << 20)
 #define APP_MOST_FILES     512
+#ifndef APP_CLOSE_SECONDS                   /* (the unit test waits less) */
 #define APP_CLOSE_SECONDS  90               /* for the app to close after asking for its update */
+#endif
 #define CHECK_EVERY        (24 * 60 * 60)
 
 /* ---------------- GitHub's record of a release: only the fields read, each only where it belongs ---------------- */
@@ -551,7 +553,7 @@ journal(const char *phase, const zent_t *e, int count) {
   strbuf_t sb = {0};
   sb_printf(&sb, "%s\n", phase);
   for(int i = 0; i < count; i++) sb_printf(&sb, "%s\n", e[i].rel);
-  int rc = sb.data ? fs_write_file(APP_JOURNAL, sb.data, sb.len) : -1;
+  int rc = sb.data && !sb.failed ? fs_write_file(APP_JOURNAL, sb.data, sb.len) : -1;
   free(sb.data);
   return rc;
 }

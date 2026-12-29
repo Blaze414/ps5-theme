@@ -30,6 +30,7 @@ contributors weighing a change: if it undoes one of these, the reasons are here.
 - [The app starts only its own copy of the plugin](#the-app-starts-only-its-own-copy-of-the-plugin)
 - [The preview drawn twice, kept the same by a check](#the-preview-drawn-twice-kept-the-same-by-a-check)
 - [Updates checked against GitHub's checksums, not a key](#updates-checked-against-githubs-checksums-not-a-key)
+- [Themes signed inside the zip, by the plugin](#themes-signed-inside-the-zip-by-the-plugin)
 - [The app installed by the plugin, once, where ShadowMountPlus runs](#the-app-installed-by-the-plugin-once-where-shadowmountplus-runs)
 - [Sounds and music the project may ship](#sounds-and-music-the-project-may-ship)
 
@@ -197,7 +198,7 @@ fixed number of workers and a bounded queue; every answer closes its connection.
 **Considered.** A general web server or framework (more code, more to go wrong, not built for the console);
 keep-alive connections (a few slow clients could hold every worker).
 
-**Costs.** Parsers, decoders and the server are this project's own, so they are fuzzed and tested; four workers
+**Costs.** Parsers, decoders and the server are this project's own, so they are fuzzed and tested; eight workers
 answer one request each at a time.
 
 ## Devices allowed with a code the console shows
@@ -442,6 +443,23 @@ it is lost); downloads over plain HTTP (anyone on the network could swap a file)
 
 **Costs.** Whoever controls the repository's releases controls the updates; no update installs without a press
 (the app's first install is the one exception, below).
+
+## Themes signed inside the zip, by the plugin
+
+**Context.** An export's checksums show that nothing changed since it was made, but whoever changes a file can
+rewrite the checksums too. Nothing said who a shared theme came from.
+
+**Decision** (2.18). The export stays an ordinary `.zip`. With signing turned on, the author's name, public key and
+signature (ECDSA, P-256) go in `checksums.json`, where 2.03 to 2.17 pass over them. The plugin signs and checks with
+the Mbed TLS it already has; the key is made on the console and nothing serves it. An unsigned theme still imports.
+The first import from a signer is taken on trust and remembered, so a later theme under the same name with another
+key is pointed out.
+
+**Considered.** A format of our own (no safer, and every older theme and tool left behind); a separate signature
+file (2.03 to 2.17 refuse a zip with a file their list doesn't have); signing in the page (browsers turn their
+cryptography off over plain HTTP); signing every export (it would tie all of someone's themes together unasked).
+
+**Costs.** Names aren't checked by anyone. A key lost or copied can only be replaced, not withdrawn.
 
 ## The app installed by the plugin, once, where ShadowMountPlus runs
 

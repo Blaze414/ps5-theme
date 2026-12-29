@@ -41,24 +41,47 @@ function homeBgPath(ix, T, files) {
   return (/^NPXS/.test(T) ? ix.bgs.get(T) : homeTitlePicture(ix, T, "pic0", files)) || ix.def;
 }
 const homePics = new LimitedCache(80);   /* url -> a promise of something to draw (a picture or a canvas), or null */
+/* The last few of those as large as a background: 8 MB each to draw. An older one is read again (the browser has it). */
+const homeBig = new LimitedCache(8, key => homePics.map.delete(key));
+/* Let go a while after they were last needed: going back and forth between pages finds them still there. */
+let homeFree = 0;
+function homePicsLater() {
+  clearTimeout(homeFree);
+  homeFree = setTimeout(() => {
+    if (homeDrawing || $("#pv-overlay") || $("#ap-stage")) return homePicsLater();
+    homeBig.clear();
+    homePics.clear();
+  }, 20000);
+}
+/* How wide a background is read for a drawing shown in `stage`: half the screen's 1920 is plenty on a phone. */
+const stageWidth = stage => stage && stage.clientWidth <= 480 ? 960 : 1920;
+/* What make() gives to draw, kept under `key`; null when it can't be read. */
+function homeKept(key, make) {
+  if (homeBig.has(key)) homeBig.set(key, key);   /* (used again: the newest) */
+  return homePics.once(key, async () => {
+    try {
+      const pic = await make();
+      if (pic && (pic.naturalWidth || pic.width) * (pic.naturalHeight || pic.height) > 5e5) homeBig.set(key, key);
+      return pic;
+    } catch (e) { return null; }
+  });
+}
 /* A texture is kept no wider than `width` (a 4K one is 33 MB as a canvas, more than a phone's page may hold). */
 function homePic(url, dds = false, width = 0) {
   if (!url) return Promise.resolve(null);
-  return homePics.once(dds && width ? `${width}|${url}` : url, async () => {
-    try {
-      if (!dds) return await loadImage(url);
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      let b = new Uint8Array(await res.arrayBuffer());
-      if (b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd) b = unzstdStored(b);
-      const c = await ddsCanvas(b, true);
-      if (!width || c.width <= width) return c;
-      const small = document.createElement("canvas"), g = small.getContext("2d");
-      small.width = width; small.height = Math.round(c.height * width / c.width);
-      g.imageSmoothingQuality = "high";
-      g.drawImage(c, 0, 0, small.width, small.height);
-      return small;
-    } catch (e) { return null; }
+  return homeKept(`${width}|${url}`, async () => {
+    if (!dds) return loadPicture(url, width || 1920);
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    let b = new Uint8Array(await res.arrayBuffer());
+    if (b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd) b = unzstdStored(b);
+    const c = await ddsCanvas(b, true);
+    if (!width || c.width <= width) return c;
+    const small = document.createElement("canvas"), g = small.getContext("2d");
+    small.width = width; small.height = Math.round(c.height * width / c.width);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(c, 0, 0, small.width, small.height);
+    return small;
   });
 }
 /* A file as the theme has it, or the console's own: a texture at least `width` wide (drawn at that width: the
@@ -69,19 +92,19 @@ async function homeFile(id, files, path, width = 0) {
   if (files.has(path)) {
     /* a texture through the plugin's decoder, which reads every frame the console's do (the page's reads only stored
        ones); the page's own if it can't */
-    const own = dds ? await homePic(await consoleTexture(path, width, { id, v: stamp })) : null;
+    const own = dds ? await consoleTexture(path, width, { id, v: stamp }) : null;
     return own || homePic(`/api/theme/file?${q({ id, path })}&v=${stamp}`, dds, width);
   }
-  if (dds) return homePic(await consoleTexture(path, width));
+  if (dds) return consoleTexture(path, width);
   return homePic(`/api/asset?${q({ path })}`);
 }
 /* A background, at the screen's width: the theme's own through the picture made from it when it was added (quick to
    read), unless that is smaller (made before 2.02) and the file is a picture this page can read; else the file. */
-async function homeBg(id, files, path) {
+async function homeBg(id, files, path, width = 1920) {
   const own = path && files.has(path) && backgroundFile([...files]) === path;
   const made = own ? await homePic(`/api/theme/preview?${q({ id, kind: "background" })}&v=${stamp}`) : null;
-  if (made && (made.naturalWidth >= PREVIEW_W || /\.(mp4|webm|m4v)$/i.test(path))) return made;
-  return (await homeFile(id, files, path, 1920)) || made;
+  if (made && ((made.naturalWidth || made.width) >= PREVIEW_W || /\.(mp4|webm|m4v)$/i.test(path))) return made;
+  return (await homeFile(id, files, path, width)) || made;
 }
 /* The theme's font as the home screen uses it, loaded once per change of it; else the console's. */
 const homeFonts = new Map();   /* theme -> { key, face, family } */
@@ -132,20 +155,25 @@ function homeCardView(rows, files, ix) {
   return { tab: "games", focus: rows.games.length > 2 ? 1 : 0 };
 }
 /* Everything homeScreenDraw needs, for theme `id` (its files: `files`) with tile `focus` of row `tab` selected. */
-async function homeScene(id, files, { tab, focus, look }) {
+/* `width`: how wide the background is read, less than the screen's 1920 where it is shown small (a phone). */
+async function homeScene(id, files, { tab, focus, look, width = 1920 }) {
   await loadAssets();
   const rows = await homeRows(), ix = homeIndex(), list = rows[tab] || rows.games;
   focus = Math.max(0, Math.min(focus, list.length - 1));
   const T = list[focus];
   const name = x => rows.names.get(x) || (state.tileNames && state.tileNames.get(x)) || (state.titleNames && state.titleNames.get(x)) || x;
+  /* one background for every game: instead of the game's own texture, unless you chose that one by hand */
+  const own = ((ix.titles.get(T) || {}).sets || []).find(x => x.stem === "pic0");
+  const all = own && own.files.some(a => /\.dds$/.test(a.path)) && !own.files.some(a => files.has(a.path)) ? await readGameBg(id) : null;
+  const shared = !!(all && all.sizes.length);
   const [tiles, bg, art, search, settings, font, avatar] = await Promise.all([
     Promise.all(list.map(async x => ({ id: x, name: name(x), img: await homeFile(id, files, homeIconPath(ix, x, files), HS.row.big) }))),
-    homeBg(id, files, homeBgPath(ix, T, files)),
+    shared && all.picture ? homePic(gameBgPictureUrl(id), false, width) : homeBg(id, files, shared ? ix.def : homeBgPath(ix, T, files), width),
     look && look !== "default" ? homeFile(id, files, apPath(look, "homeui"), 1920) : null,
     homePic(uiIconUrl("iconid_search")), homePic(uiIconUrl("iconid_settings")),
     homeFont(id, files),
     homePic("/api/avatar"),
   ]);
-  return { bg, art, avatar, tab, tabs: ["Games", "Media"], tiles, focus, clock: hsClock(), search, settings, font,
-    hub: T && !/^NPXS/.test(T) ? { name: name(T), button: rows.apps.has(T) ? "Start" : "Play" } : null };
+  const hubOf = x => x && !/^NPXS/.test(x) ? { name: name(x), button: rows.apps.has(x) ? "Start" : "Play" } : null;
+  return { bg, art, avatar, tab, tabs: ["Games", "Media"], tiles, focus, clock: hsClock(), search, settings, font, hub: hubOf(T), hubOf };
 }

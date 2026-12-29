@@ -366,7 +366,7 @@ attribute_ok(svg_t *s, span_t el, span_t name, const char *v, size_t vn) {
     return 0;
   }
   if(span_is(name, "href") || span_is(name, "xlink:href")) {
-    if(span_is(el, "use") && local_ref(v) == vn) return 0;
+    if(span_is(el, "use") && vn && local_ref(v) == vn) return 0;
     if(span_is(el, "image") && (!strncmp(v, "data:image/png;base64,", 22) || !strncmp(v, "data:image/jpeg;base64,", 23)) &&
        base64_only(strchr(v, ',') + 1)) {
       return 0;

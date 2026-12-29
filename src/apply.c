@@ -41,6 +41,7 @@
 #include "config.h"
 #include "crash.h"
 #include "fsguard.h"
+#include "gamebg.h"
 #include "log.h"
 #include "mounts.h"
 #include "platform.h"
@@ -55,17 +56,30 @@
 
 /* ---------------- staging ---------------- */
 
-static uint8_t copy_buf[64 * 1024];  /* owned by the main thread */
+static uint8_t copy_buf[1024 * 1024];  /* owned by the main thread */
 
-/* Progress of a long copy (the stock mirror, or a stage folder where hard
-   links aren't available), reported every few MB. */
+/* Progress of a long step (keeping the stock mirrors, checking the theme's files, copying the stage folders where hard
+   links aren't available), reported every few MB of all of it, so that a folder counts for what it holds. `passes`:
+   how often the step goes over the same bytes (copied, then compared), for the MB it says. */
 typedef struct {
   uint64_t done, total, next;
-  int lo, hi;
+  int lo, hi, passes;
   char label[96];
 } copy_meter_t;
-static copy_meter_t mirror_meter, stage_meter;   /* owned by the main thread */
+static copy_meter_t mirror_meter, check_meter, stage_meter;   /* owned by the main thread */
 static copy_meter_t *copy_meter;                 /* the one counting now, if any */
+
+/* A step that takes the bar from `lo` to `hi`, over `bytes`. */
+static void
+meter_begin(copy_meter_t *m, int lo, int hi, uint64_t bytes, int passes, const char *label) {
+  memset(m, 0, sizeof(*m));
+  m->lo = lo;
+  m->hi = hi;
+  m->passes = passes;
+  m->total = bytes * passes;
+  snprintf(m->label, sizeof(m->label), "%s", label);
+  set_progress(lo, "%s", label);
+}
 
 static void
 copy_meter_add(uint64_t n) {
@@ -76,7 +90,7 @@ copy_meter_add(uint64_t n) {
   m->next = m->done + (4u << 20);
   uint64_t done = m->done < m->total ? m->done : m->total;
   set_progress(m->lo + (int)((m->hi - m->lo) * done / m->total), "%s: %llu of %llu MB", m->label,
-               (unsigned long long)(done >> 20), (unsigned long long)(m->total >> 20));
+               (unsigned long long)(done / m->passes >> 20), (unsigned long long)(m->total / m->passes >> 20));
 }
 
 /* A theme's file copied or linked into a stage folder must be the very file that passed its check (`passed`): one
@@ -223,9 +237,13 @@ plan_push(plan_t *p, const char *rel) {
     n = realloc(p->id, (size_t)cap * sizeof(*p->id));
     if(!n) return -1;
     p->id = n;
+    n = realloc(p->from, (size_t)cap * sizeof(*p->from));
+    if(!n) return -1;
+    p->from = n;
     p->cap = cap;
   }
   memset(&p->id[p->count], 0, sizeof(*p->id));
+  p->from[p->count] = NULL;
   snprintf(p->rel[p->count++], PATH_MAX, "%s", rel);
   return 0;
 }
@@ -234,7 +252,16 @@ static void
 plan_free(plan_t *p) {
   free(p->rel);
   free(p->id);
+  free(p->from);
   memset(p, 0, sizeof(*p));
+}
+
+/* Where planned file `i` is: under `base`; or, for the theme's side of a plan being staged (`theirs`), wherever the
+   theme keeps it. */
+static void
+plan_path(const plan_t *p, int i, const char *base, int theirs, char *out, size_t size) {
+  if(theirs && p->from[i]) snprintf(out, size, "%s", p->from[i]);
+  else snprintf(out, size, "%s%s", base, p->rel[i]);
 }
 
 /* A theme file is used only if it replaces an existing stock file of a
@@ -307,7 +334,9 @@ plan_files(const char *theme_dir, const char *stock_dir, const char *stock_real,
     }
     char why[200];
     fs_id_t passed;
-    if(asset_validate_id(theme, stock, why, sizeof(why), &passed)) {
+    int bad = asset_validate_id(theme, stock, why, sizeof(why), &passed);
+    copy_meter_add((uint64_t)st.st_size);
+    if(bad) {
       log_err("theme: skipping %s: %s", theme, why);
       p->skipped++;
       continue;
@@ -342,13 +371,13 @@ mono_ms(void) {
 
 /* Every planned theme file must be what other_dir shows: the same file, or
    if not, the same bytes (checksum and size). */
-int
-verify_plan(const plan_t *p, const char *theme_dir, const char *other_dir, const char *what) {
+static int
+verify_files(const plan_t *p, const char *theme_dir, int theirs, const char *other_dir, const char *what) {
   for(int i = 0; i < p->count; i++) {
     char a[PATH_MAX], b[PATH_MAX];
     uint32_t ca, cb;
     uint64_t sa, sb;
-    snprintf(a, sizeof(a), "%s%s", theme_dir, p->rel[i]);
+    plan_path(p, i, theme_dir, theirs, a, sizeof(a));
     snprintf(b, sizeof(b), "%s%s", other_dir, p->rel[i]);
     if(same_file(a, b)) continue;
     verified_by_content++;
@@ -358,6 +387,11 @@ verify_plan(const plan_t *p, const char *theme_dir, const char *other_dir, const
     }
   }
   return 0;
+}
+
+int
+verify_plan(const plan_t *p, const char *stage_dir, const char *other_dir, const char *what) {
+  return verify_files(p, stage_dir, 0, other_dir, what);
 }
 
 /* ---------------- mounts ---------------- */
@@ -488,15 +522,17 @@ revert_mounts(const char *keep, const char *const *covers, int ncovers, int *def
        interface pictures open for as long as it runs: four such waits added 12 s to every apply. */
     int replaced = 0;
     for(int k = 0; k < ncovers && !replaced; k++) replaced = !strcmp(covers[k], records[i].on);
-    if(replaced ? plat_unmount_once(records[i].on) : plat_unmount(records[i].on)) {
+    int rc = take_out(records[i].on, replaced ? 1 : UNMOUNT_TRIES);
+    if(rc < 0) {
       if(errno == EBUSY) busy++;
       if(replaced && errno == EBUSY) log_msg("unmount %s: still in use; the new theme's overlay goes on top of it", records[i].on);
       else log_err("unmount %s: %s; it stays until it is no longer in use or the console restarts",
                    records[i].on, errno == EBUSY ? "still in use" : strerror(errno));
       continue;
     }
-    log_msg("unmounted %s", records[i].on);
     gone[i] = 1;
+    if(rc) continue;   /* (its app closed meanwhile: the guard took it out) */
+    log_msg("unmounted %s", records[i].on);
     count++;
   }
   for(int i = 0; i < n; i++) if(!gone[i]) left[nleft++] = records[i];
@@ -826,6 +862,7 @@ same_tree(const char *live, const char *copy, int depth) {
       uint32_t ca, cb;
       uint64_t za, zb;
       ret = fs_crc32_file(a, &ca, &za) || fs_crc32_file(b, &cb, &zb) || ca != cb || za != zb ? -1 : 0;
+      if(!ret) copy_meter_add(za);
     }
     if(ret) log_msg("stock copy: %s differs from %s", b, a);   /* (the callers say what that means) */
   }
@@ -991,9 +1028,9 @@ ensure_mirror(const char *real, char *dir, size_t size) {
   crumb(CRUMB_MAIN, "keeping a copy of %s", real);
   log_msg("keeping a verified copy of %s", real);
   copy_meter = &mirror_meter;
-  int copied = !copy_tree(real, dir, &budget, 0);
+  int kept = !copy_tree(real, dir, &budget, 0) && !same_tree(real, dir, 0);
   copy_meter = NULL;
-  if(!copied || same_tree(real, dir, 0)) {
+  if(!kept) {
     log_err("could not keep a verified copy of %s", real);
     return -1;
   }
@@ -1028,31 +1065,64 @@ fp_file(unsigned long long h, const char *path) {
 }
 
 static unsigned long long
-plan_fp(const plan_t *p, const char *base, const char *also) {
+plan_fp(const plan_t *p, const char *base, int theirs, const char *also) {
   unsigned long long h = 14695981039346656037ull;
   char path[PATH_MAX];
   if(also) h = fp_file(h, also);
   for(int i = 0; i < p->count; i++) {
     h = fp_mix(h, p->rel[i], strlen(p->rel[i]) + 1);
-    snprintf(path, sizeof(path), "%s%s", base, p->rel[i]);
+    plan_path(p, i, base, theirs, path, sizeof(path));
     h = fp_file(h, path);
   }
   return h;
 }
 
+/* The games and apps that show the theme's background, this apply (main thread). */
+static gamebg_t bgs[MAX_TARGETS];
+static int nbgs;
+
+/* The theme's background into the plan of a title's folder (gamebg.c), as the console's own picture there is made. */
+static int
+plan_backgrounds(stage_t *st, const char *mirror) {
+  size_t rl = strlen(st->real);
+  for(int i = 0; i < nbgs; i++) {
+    if(strncmp(bgs[i].folder, st->real, rl) || (bgs[i].folder[rl] && bgs[i].folder[rl] != '/')) continue;
+    char rel[PATH_MAX], stock[PATH_MAX], file[PATH_MAX], why[200];
+    fs_id_t passed;
+    snprintf(rel, sizeof(rel), "%s/" GAMEBG_FILE, bgs[i].folder + rl);
+    if(snprintf(stock, sizeof(stock), "%s%s", mirror, rel) >= (int)sizeof(stock)) return -1;
+    if(gamebg_fit(bgs[i].file, stock, file, sizeof(file))) {
+      log_err("theme: %s keeps its own background: the theme's could not be made like it", bgs[i].title);
+      st->plan.skipped++;
+      continue;
+    }
+    snprintf(bgs[i].file, sizeof(bgs[i].file), "%s", file);
+    if(asset_validate_id(bgs[i].file, stock, why, sizeof(why), &passed)) {
+      log_err("theme: %s keeps its own background: %s", bgs[i].title, why);
+      st->plan.skipped++;
+      continue;
+    }
+    if(plan_push(&st->plan, rel)) return -1;
+    st->plan.id[st->plan.count - 1] = passed;
+    st->plan.from[st->plan.count - 1] = bgs[i].file;
+  }
+  return 0;
+}
+
 static int stages_reused;   /* this apply (main thread) */
 
-/* The stock folder (from its mirror) plus the theme's checked files, in
-   st->dir, verified. An earlier stage folder for the same folder, built
-   from the very same files and unchanged since, is reused instead (renamed
-   to st->dir): nothing is copied or read again. */
+/* The theme's files for a folder, checked. An earlier stage folder for the
+   same folder, built from the very same files and unchanged since, is reused
+   (renamed to st->dir): nothing is copied or read again. 0 when it is, 1 when
+   the folder has to be built (stage_build), -1 when it can't be. */
 static int
-stage_folder(stage_t *st, const char *src, const char *mirror, const char *mark, int *skipped,
-             prev_stage_t *prev, int nprev) {
-  uint64_t budget = STAGE_SIZE_LIMIT;
+stage_plan(stage_t *st, const char *src, const char *mirror, const char *mark, int *skipped,
+           prev_stage_t *prev, int nprev) {
   char mirror_real[PATH_MAX];
 
-  if(!realpath(mirror, mirror_real) || plan_files(src, mirror, mirror_real, "", &st->plan)) {
+  /* (a folder with nothing but the theme's background for it isn't among the theme's files) */
+  if(!realpath(mirror, mirror_real) || (fs_is_dir(src) && plan_files(src, mirror, mirror_real, "", &st->plan)) ||
+     plan_backgrounds(st, mirror)) {
     log_err("could not check theme files for %s", st->real);
     return -1;
   }
@@ -1061,11 +1131,11 @@ stage_folder(stage_t *st, const char *src, const char *mirror, const char *mark,
     log_err("nothing usable for %s", st->real);
     return -1;
   }
-  st->fp_inputs = plan_fp(&st->plan, src, mark);
+  st->fp_inputs = plan_fp(&st->plan, src, 1, mark);
   for(int k = 0; k < nprev; k++) {
     prev_stage_t *pv = &prev[k];
     if(pv->used || strcmp(pv->real, st->real) || pv->fp_inputs != st->fp_inputs || !pv->fp_staged ||
-       !fs_is_dir(pv->dir) || plan_fp(&st->plan, pv->dir, NULL) != pv->fp_staged) {
+       !fs_is_dir(pv->dir) || plan_fp(&st->plan, pv->dir, 0, NULL) != pv->fp_staged) {
       continue;
     }
     if(strcmp(pv->dir, st->dir) && fs_rename(pv->dir, st->dir)) break;
@@ -1074,26 +1144,32 @@ stage_folder(stage_t *st, const char *src, const char *mirror, const char *mark,
     stages_reused++;
     return 0;
   }
+  return 1;
+}
+
+/* The stock folder (from its mirror) plus the theme's checked files, in st->dir, verified. */
+static int
+stage_build(stage_t *st, const char *src, const char *mirror) {
+  uint64_t budget = STAGE_SIZE_LIMIT;
   fs_rm_rf_under(STAGE_DIR, st->dir);
-  stage_meter.total = tree_size(mirror, 0) + tree_size(src, 0);   /* counts only if copied */
   copy_meter = &stage_meter;
   int ok = !copy_tree(mirror, st->dir, &budget, 1);
   /* The theme's files are linked in too (they are only ever replaced, never
      changed in place); copied where the filesystem can't link. */
   for(int k = 0; ok && k < st->plan.count; k++) {
     char from[PATH_MAX], to[PATH_MAX];
-    snprintf(from, sizeof(from), "%s%s", src, st->plan.rel[k]);
+    plan_path(&st->plan, k, src, 1, from, sizeof(from));
     snprintf(to, sizeof(to), "%s%s", st->dir, st->plan.rel[k]);
     if(!access(to, F_OK) && fs_unlink(to)) ok = 0;
     else ok = !link_or_copy(from, to, &budget, &st->plan.id[k]);
   }
   copy_meter = NULL;
-  if(!ok || verify_plan(&st->plan, src, st->dir, "staged copy")) {
+  if(!ok || verify_files(&st->plan, src, 1, st->dir, "staged copy")) {
     log_err("staging failed for %s", st->real);
     fs_rm_rf_under(STAGE_DIR, st->dir);
     return -1;
   }
-  st->fp_staged = plan_fp(&st->plan, st->dir, NULL);
+  st->fp_staged = plan_fp(&st->plan, st->dir, 0, NULL);
   return 0;
 }
 
@@ -1131,6 +1207,7 @@ static void awaiting_clear(void);
 static void
 forget_live(int drop_record) {
   awaiting_clear();
+  gamebg_seen_clear();
   for(int k = 0; k < live_stages; k++) plan_free(&stages[k].plan);
   live_stages = 0;
   ntargets = 0;
@@ -1294,18 +1371,33 @@ mount_overlay(const char *src, const char *on) {
     if(held >= 0) close(held);
     return -1;
   }
-  int rc = plat_mount_ro(src, on);
+  overlays_lock();   /* (so what is taken off again here is the one just put on) */
+  int rc = plat_mount_ro(src, on), e = errno;
   if(!rc && (stat(on, &shown) || shown.st_ino != built.st_ino)) {
     log_err("overlay: %s is not the folder that was built; taken off %s", src, on);
     plat_unmount_once(on);
     rc = -1;
-    errno = EPERM;
+    e = EPERM;
+  } else if(!rc && (sandbox_closed(on) || shellui_box_unwatched(on) || restart_hold(on))) {
+    plat_unmount_once(on);
+    rc = 1;
   }
+  overlays_unlock();
   close(held);
-  if(rc) return -1;
-  if(!sandbox_closed(on) && !shellui_box_unwatched(on) && !restart_hold(on)) return 0;
-  if(plat_is_our_mount(on, BASE_DIR "/")) plat_unmount_once(on);
-  return 1;
+  errno = e;
+  return rc;
+}
+
+/* mount_overlay, and its record. One that can't be recorded (a full disk) comes off again: every way of taking a
+   theme down goes by the records, so it would have stayed until the console restarts. */
+int
+overlay_recorded(const char *src, const char *on, const char *real) {
+  int r = mount_overlay(src, on);
+  if(r || !record_mount(on, src, real)) return r;
+  log_err("could not record mount %s; it comes off again", on);
+  if(take_out(on, UNMOUNT_TRIES) < 0) log_err("unmount %s failed: %s", on, strerror(errno));
+  errno = ENOSPC;
+  return -1;
 }
 
 /* Only the newest sandbox of each app is covered: older ones belong to instances that have exited (after rest mode,
@@ -1401,6 +1493,7 @@ adopt_live(const char *active) {
       if(!st->state && (strncmp(dir, STAGE_DIR "/", sizeof(STAGE_DIR)) || !fs_is_dir(dir))) bad = 1;
     } else if(!strcmp(line, "file") && live_stages) {
       if(plan_push(&stages[live_stages - 1].plan, tab)) bad = 1;
+      gamebg_seen_folder(stages[live_stages - 1].real, tab);
     }
   }
   fclose(f);
@@ -1565,6 +1658,9 @@ files_fingerprint(const char *name) {
   if(!path) return 0;
   int len = snprintf(path, PATH_MAX, "%s/%s/files", THEMES_DIR, name);
   if(len > 0 && len < PATH_MAX) fingerprint_walk(path, (size_t)len, (size_t)len, &sum, &count);
+  /* and the background every game shows, which is put on the console too */
+  len = snprintf(path, PATH_MAX, "%s/%s/" GAMEBG_DIR, THEMES_DIR, name);
+  if(len > 0 && len < PATH_MAX) fingerprint_walk(path, (size_t)len, (size_t)len, &sum, &count);
   free(path);
   return (sum ^ (count * 0xff51afd7ed558ccdull)) | 1;   /* never 0, which stands for "not known" */
 }
@@ -1611,7 +1707,7 @@ theme_has_files(const char *name) {
   int len = snprintf(path, PATH_MAX, "%s/%s/files", THEMES_DIR, name);
   int found = len > 0 && len < PATH_MAX && any_file_under(path, (size_t)len, 0);
   free(path);
-  return found;
+  return found || gamebg_on(name);
 }
 
 /* Whether `name`'s files are exactly the ones the console shows (applied last, and not changed since). */
@@ -1657,6 +1753,24 @@ apply_theme(const char *name) {
   snprintf(files_root, sizeof(files_root), "%s/%s/files", THEMES_DIR, name);
   awaiting_clear();
   int unreadable = fs_is_dir(files_root) && collect_targets(files_root, "", targets, &count);
+  /* The games and apps that show the theme's background: their folders too, as many as fit. Never a reason to refuse
+     the theme: one more game installed must not stop a theme that worked. */
+  int bg_unmatched = 0, bg_left = 0;
+  nbgs = 0;
+  if(!unreadable) {
+    int found = gamebg_collect(name, bgs, MAX_TARGETS, &bg_unmatched);
+    for(int i = 0; i < found; i++) {
+      int at = 0;
+      gamebg_seen_add(bgs[i].title);
+      while(at < count && strcmp(targets[at], bgs[i].folder)) at++;
+      if(at == MAX_TARGETS) { bg_left++; continue; }
+      if(at == count) snprintf(targets[count++], PATH_MAX, "%s", bgs[i].folder);
+      if(nbgs != i) bgs[nbgs] = bgs[i];
+      nbgs++;
+    }
+    if(found || bg_unmatched) log_msg("theme %s: its background goes behind %d game(s) and app(s); %d need the manager, %d are over the limit of %d folders",
+                                      name, nbgs, bg_unmatched, bg_left, MAX_TARGETS);
+  }
   ntargets = unreadable ? 0 : count;
   if(unreadable) {
     revert_keep_spares(prev, nprev);
@@ -1682,24 +1796,24 @@ apply_theme(const char *name) {
   static int job_stage[MAX_JOBS];
   int nstages = 0, views_mounted = 0;
 
-  /* Progress: copying stock folders the first time (by bytes), preparing each
-     folder (by bytes where it is copied), the swap, then checking each
-     overlay on the console. Copying takes most of the time. */
-  int nreal = 0;
-  uint64_t to_mirror = 0;
+  /* Progress: keeping stock folders the first time, checking the theme's files, copying the folders that have to be
+     built (each by the bytes of all of it), then the swap and a look at each overlay, which take under a second.
+     Copying takes most of the time, wherever a folder can't be reused: 342 MB of one folder, 23 of an apply's 27 s
+     on the console (2.16), which counted as 1 of 81 folders and left the bar at 28%. */
+  uint64_t to_mirror = 0, to_check = 0, to_build = 0;
   for(int i = 0; i < njobs; i++) {
     int seen = 0;
     for(int k = 0; k < i && !seen; k++) seen = !strcmp(jobs[k].real, jobs[i].real);
     if(seen) continue;
-    nreal++;
+    char src[PATH_MAX];
+    snprintf(src, sizeof(src), "%s%s", files_root, jobs[i].real);
+    to_check += tree_size(src, 0);
     if(!mirror_ready(jobs[i].real)) to_mirror += tree_size(jobs[i].real, 0);
   }
-  int band_mirror = to_mirror ? 45 : 0, band_stage = to_mirror ? 85 : 80, band_swap = band_stage + 5;
-  memset(&mirror_meter, 0, sizeof(mirror_meter));
-  mirror_meter.total = to_mirror;
-  mirror_meter.hi = band_mirror;
-  snprintf(mirror_meter.label, sizeof(mirror_meter.label), "Keeping a copy of the system's files (first time only)");
+  int band_check = to_mirror ? 40 : 1, band_build = band_check + 10, band_swap = 95;
   set_progress(1, "Checking the theme's files");
+  memset(&mirror_meter, 0, sizeof(mirror_meter));   /* (a copy remade for an updated game isn't counted) */
+  if(to_mirror) meter_begin(&mirror_meter, 1, band_check, to_mirror, 2, "Keeping a copy of the system's files (first time only)");
 
   for(int i = 0; i < njobs; i++) {
     job_t *j = &jobs[i];
@@ -1711,10 +1825,9 @@ apply_theme(const char *name) {
     memset(st, 0, sizeof(*st));
     snprintf(st->real, sizeof(st->real), "%s", j->real);
     snprintf(st->dir, sizeof(st->dir), "%s/%s%d", STAGE_DIR, keep, nstages - 1);
-    crumb(CRUMB_MAIN, "applying theme %s: staging %s", name, j->real);
+    crumb(CRUMB_MAIN, "applying theme %s: the system's %s", name, j->real);
 
-    char src[PATH_MAX], mirror[PATH_MAX];
-    snprintf(src, sizeof(src), "%s%s", files_root, j->real);
+    char mirror[PATH_MAX];
     struct stat dir_st;   /* followed: the folder may be under the previous theme's overlay */
     if(stat(j->real, &dir_st) || !S_ISDIR(dir_st.st_mode)) {
       /* /mnt/rnps holds the system apps' downloaded updates: an app with none runs its built-in copy (themed in
@@ -1733,16 +1846,44 @@ apply_theme(const char *name) {
       revert_mounts(keep, NULL, 0, NULL);
       m = ensure_mirror(j->real, mirror, sizeof(mirror));
     }
-    memset(&stage_meter, 0, sizeof(stage_meter));
-    stage_meter.lo = band_mirror + (band_stage - band_mirror) * (nstages - 1) / (nreal ? nreal : 1);
-    stage_meter.hi = band_mirror + (band_stage - band_mirror) * nstages / (nreal ? nreal : 1);
-    if(nreal > 1) snprintf(stage_meter.label, sizeof(stage_meter.label), "Preparing the theme (%d of %d)", nstages, nreal);
-    else snprintf(stage_meter.label, sizeof(stage_meter.label), "Preparing the theme");
-    set_progress(stage_meter.lo, "%s", stage_meter.label);
-    char mirror_dir[PATH_MAX], mark[PATH_MAX];
-    mirror_paths(j->real, mirror_dir, sizeof(mirror_dir), mark, sizeof(mark));
-    st->state = m ? -1 : stage_folder(st, src, mirror, mark, &skipped, prev, nprev);
-    set_progress(stage_meter.hi, "%s", stage_meter.label);
+    st->state = m ? -1 : 0;
+  }
+
+  /* Every folder's files checked before any is copied, so what there is to copy is known. */
+  meter_begin(&check_meter, band_check, band_build, to_check, 1, "Checking the theme's files");
+  static int build[MAX_JOBS];
+  for(int k = 0; k < nstages; k++) {
+    stage_t *st = &stages[k];
+    char src[PATH_MAX], mirror[PATH_MAX], mark[PATH_MAX];
+    build[k] = 0;
+    if(st->state < 0) continue;
+    crumb(CRUMB_MAIN, "applying theme %s: checking its files for %s", name, st->real);
+    snprintf(src, sizeof(src), "%s%s", files_root, st->real);
+    mirror_paths(st->real, mirror, sizeof(mirror), mark, sizeof(mark));
+    copy_meter = &check_meter;
+    st->state = stage_plan(st, src, mirror, mark, &skipped, prev, nprev);
+    copy_meter = NULL;
+    if(st->state == 1) {
+      build[k] = 1;
+      st->state = 0;
+      to_build += tree_size(mirror, 0);
+      for(int f = 0; f < st->plan.count; f++) {
+        char from[PATH_MAX];
+        struct stat fst;
+        plan_path(&st->plan, f, src, 1, from, sizeof(from));
+        if(!stat(from, &fst)) to_build += (uint64_t)fst.st_size;
+      }
+    }
+  }
+  meter_begin(&stage_meter, band_build, band_swap, to_build, 1, "Preparing the theme");
+  for(int k = 0; k < nstages; k++) {
+    stage_t *st = &stages[k];
+    char src[PATH_MAX], mirror[PATH_MAX], mark[PATH_MAX];
+    if(!build[k]) continue;
+    crumb(CRUMB_MAIN, "applying theme %s: staging %s", name, st->real);
+    snprintf(src, sizeof(src), "%s%s", files_root, st->real);
+    mirror_paths(st->real, mirror, sizeof(mirror), mark, sizeof(mark));
+    st->state = stage_build(st, src, mirror);
   }
 
   t_prepared = mono_ms();
@@ -1750,7 +1891,7 @@ apply_theme(const char *name) {
      so the stock look shows only for a moment. The previous theme's folders
      are kept as spares; other old ones go (also after an earlier revert). */
   crumb(CRUMB_MAIN, "applying theme %s: mounting", name);
-  set_progress(band_stage, "Switching to the new theme");
+  set_progress(band_swap, "Switching to the new theme");
   keep_spares(prev, nprev);
   /* Where the previous theme's overlay is still in use, this one goes straight on top of it; where this one then
      doesn't go on, the system's own files do (job_left). */
@@ -1775,7 +1916,7 @@ apply_theme(const char *name) {
       if(!j->view && st->state != STAGE_ABSENT) failed++;
       continue;
     }
-    int r = mount_overlay(st->dir, j->on);
+    int r = overlay_recorded(st->dir, j->on, st->real);
     /* nullfs won't stack a folder on a view of itself (EDEADLK): the overlay
        that stayed in use there already shows this very folder, so it carries
        on as this one, and nothing goes on top. */
@@ -1792,7 +1933,6 @@ apply_theme(const char *name) {
       else if(job_left[i]) cover_left_theme(j->on, j->real);
       continue;
     }
-    if(record_mount(j->on, st->dir, st->real)) log_err("could not record mount %s", j->on);
     job_mounted[i] = 1;
   }
 
@@ -1819,7 +1959,7 @@ apply_theme(const char *name) {
     if(bad) {
       log_err("verification failed on %s, removing overlay", j->on);
       if(job_adopted[i]) cover_left_theme(j->on, j->real);   /* the one in use stays; the system's files go on top */
-      else if(plat_unmount(j->on)) log_err("unmount %s failed: %s", j->on, strerror(errno));
+      else if(take_out(j->on, UNMOUNT_TRIES) < 0) log_err("unmount %s failed: %s", j->on, strerror(errno));
       else if(job_left[i]) cover_left_theme(j->on, j->real);
       if(!j->view) failed++;
       continue;
@@ -1874,7 +2014,15 @@ apply_theme(const char *name) {
     artwork += artwork_target(targets[i]);
   }
   int icons = titles > 0, font_hint = fonts > 0, home_music = !access(home, F_OK);
-  char hints[640] = "";
+  char hints[900] = "";
+  if(bg_unmatched) {
+    snprintf(hints, sizeof(hints), " %d %s the console's own background until you open the theme's Games and apps in the manager.",
+             bg_unmatched, bg_unmatched == 1 ? "game keeps" : "games keep");
+  }
+  if(bg_left) {
+    snprintf(hints + strlen(hints), sizeof(hints) - strlen(hints), " %d %s the console's own background: a theme can change %d folders at most.",
+             bg_left, bg_left == 1 ? "game keeps" : "games keep", MAX_TARGETS);
+  }
   if(icons && !shellui_found()) {
     snprintf(games, sizeof(games), " Its game and app pictures wait until the home screen's process is found.");
     icons = 0;
@@ -1910,8 +2058,8 @@ apply_theme(const char *name) {
     return 0;
   }
   /* One notification, not one per thing to do: what was applied on its first line, what to do to see all of it on
-   the second (unless that is turned off in the manager's Settings). */
-  char next[400] = "";
+   its own line under it (unless that is turned off in the manager's Settings). */
+  char next[400] = "", said[256];
   if(pref_on("tips")) {
     const char *see[3];
     int nsee = 0;
@@ -1919,17 +2067,19 @@ apply_theme(const char *name) {
     if(font_hint) see[nsee++] = "font";
     if(artwork) see[nsee++] = "Appearance artwork";
     if(nsee) {
-      snprintf(next, sizeof(next), " Put the console in rest mode to see its new %s%s%s%s%s.", see[0],
+      snprintf(next, sizeof(next), "Put the console in rest mode to see its new %s%s%s%s%s.", see[0],
                nsee == 3 ? ", " : nsee == 2 ? " and " : "", nsee > 1 ? see[1] : "", nsee == 3 ? " and " : "", nsee == 3 ? see[2] : "");
     }
     if(home_music) {
-      snprintf(next + strlen(next), sizeof(next) - strlen(next), " Its music plays after a game's or app's own music has.");
+      snprintf(next + strlen(next), sizeof(next) - strlen(next), "%sIts music plays after a game's or app's own music has.", *next ? "\n" : "");
     }
   }
   if(failed || skipped) {
-    toast("Theme applied partly", "%s: %d skipped. The log in the manager's Settings says why.%s", title, skipped + failed, next);
+    snprintf(said, sizeof(said), "Theme applied partly: %s", title);
+    toast(said, "%d skipped. The log in the manager's Settings says why.%s%s", skipped + failed, *next ? "\n" : "", next);
   } else {
-    toast("Theme applied", "%s.%s", title, next);
+    snprintf(said, sizeof(said), "Theme applied: %s", title);
+    toast(said, "%s", next);
   }
   say_apply_note();
   return 0;

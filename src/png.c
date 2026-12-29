@@ -28,10 +28,10 @@ static const uint8_t png_sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 
-/* The chunks of a PNG, each with a valid CRC, ending with IEND exactly at
-   the end of the data. The number of chunks, or -1. */
+/* The chunks of a PNG, each with a valid CRC, ending with IEND: exactly at the end of the data, unless `loose` (some
+   games' own pictures have bytes after it, which no decoder reads). The number of chunks, or -1. */
 static int
-png_chunks(const uint8_t *b, size_t n, chunk_t *out) {
+png_chunks_upto(const uint8_t *b, size_t n, chunk_t *out, int loose) {
   if(n < 8 || memcmp(b, png_sig, 8)) return -1;
   size_t pos = 8;
   for(int k = 0; k < PNG_CHUNKS; k++) {
@@ -46,26 +46,35 @@ png_chunks(const uint8_t *b, size_t n, chunk_t *out) {
     memcpy(out[k].type, b + pos + 4, 4);
     out[k].type[4] = 0;
     pos += 12 + (size_t)len;
-    if(!strcmp(out[k].type, "IEND")) return pos == n ? k + 1 : -1;
+    if(!strcmp(out[k].type, "IEND")) return pos == n || loose ? k + 1 : -1;
   }
   return -1;
 }
 
 
-/* The IDAT data from chunk `from` to `to` (exclusive), concatenated. */
+static int
+png_chunks(const uint8_t *b, size_t n, chunk_t *out) { return png_chunks_upto(b, n, out, 0); }
+
+
+/* The image data from chunk `from` to `to` (exclusive), concatenated, without each one's first `skip` bytes (an
+   animation frame's number). */
 static uint8_t *
-png_idat(const uint8_t *b, const chunk_t *c, int from, int to, size_t *len) {
+png_data(const uint8_t *b, const chunk_t *c, int from, int to, size_t skip, size_t *len) {
   size_t total = 0;
-  for(int i = from; i < to; i++) total += c[i].len;
+  for(int i = from; i < to; i++) total += c[i].len - skip;
   uint8_t *out = malloc(total ? total : 1);
   if(!out) return NULL;
   *len = 0;
   for(int i = from; i < to; i++) {
-    memcpy(out + *len, b + c[i].at + 8, c[i].len);
-    *len += c[i].len;
+    memcpy(out + *len, b + c[i].at + 8 + skip, c[i].len - skip);
+    *len += c[i].len - skip;
   }
   return out;
 }
+
+
+static uint8_t *
+png_idat(const uint8_t *b, const chunk_t *c, int from, int to, size_t *len) { return png_data(b, c, from, to, 0, len); }
 
 
 static uint32_t
@@ -89,10 +98,188 @@ paeth(int a, int b, int c) {
 }
 
 
+/* The image data in chunks `from` to `to` of a PNG with a sound IHDR, w by h pixels: one zlib stream that unpacks to exactly the
+   size the header implies, with the right checksum and a valid filter on every row; in a palette picture every
+   pixel is in the palette. Interlaced pictures (seven smaller ones in a row) too. NULL, or what is wrong. */
+static const char *
+png_data_check(const uint8_t *b, const chunk_t *c, int nc, int from, int to, size_t skip, uint32_t w, uint32_t h) {
+  static const uint8_t pass[7][4] = {{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}};
+  static const uint8_t whole[4] = {0, 0, 1, 1};
+  const uint8_t *ihdr = b + c[0].at + 8;
+  unsigned depth = ihdr[8], type = ihdr[9], lace = ihdr[12];
+  static const int channels_of[7] = {1, 0, 3, 1, 2, 0, 4};
+  int channels = type < 7 ? channels_of[type] : 0;
+  if(!channels || !w || !h || !depth || lace > 1) return "its header is damaged";
+  uint64_t bits = (uint64_t)channels * depth, rawlen = 0;
+  if((uint64_t)w * h > PNG_RAW_MAX) return "it is too large to check";
+  for(int k = 0; k < (lace ? 7 : 1); k++) {
+    const uint8_t *a = lace ? pass[k] : whole;
+    uint64_t pw = ((uint64_t)w - 1 + a[2] - a[0]) / a[2], ph = ((uint64_t)h - 1 + a[3] - a[1]) / a[3];
+    if(w > a[0] && h > a[1]) rawlen += ph * (1 + (pw * bits + 7) / 8);
+  }
+  if(rawlen > PNG_RAW_MAX) return "it is too large to check";
+
+  const char *bad = NULL;
+  size_t zl = 0, used;
+  uint8_t *raw = NULL, *z = png_data(b, c, from, to, skip, &zl), *row = NULL;
+  if(!z) return "out of memory";
+  if(zl < 6 || (z[0] & 15) != 8 || (z[0] >> 4) > 7 || (z[1] & 0x20) || ((z[0] << 8) | z[1]) % 31) {
+    bad = "its image data has a damaged zlib header";
+    goto done;
+  }
+  if(!(raw = malloc((size_t)rawlen))) { bad = "out of memory"; goto done; }
+  long got = inflate_raw(z + 2, zl - 6, &used, raw, (size_t)rawlen, (size_t)1 << ((z[0] >> 4) + 8));
+  if(got != (long)rawlen || used != zl - 6) { bad = "its image data is damaged or the wrong size"; goto done; }
+#ifndef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
+  if(adler32(raw, (size_t)rawlen) != be32(z + zl - 4)) { bad = "its image data is damaged or the wrong size"; goto done; }
+#endif
+
+  size_t bpp = bits >= 8 ? (size_t)(bits / 8) : 1, palette = 0;
+  for(int k = 0; type == 3 && k < nc; k++) if(!strcmp(c[k].type, "PLTE")) palette = c[k].len / 3;
+  row = raw;
+  for(int k = 0; k < (lace ? 7 : 1); k++) {
+    const uint8_t *a = lace ? pass[k] : whole;
+    if(w <= a[0] || h <= a[1]) continue;
+    uint32_t pw = (uint32_t)(((uint64_t)w - 1 + a[2] - a[0]) / a[2]), ph = (uint32_t)(((uint64_t)h - 1 + a[3] - a[1]) / a[3]);
+    size_t rowbytes = (size_t)((pw * bits + 7) / 8);
+    uint8_t *prev = NULL;
+    for(uint32_t y = 0; y < ph; y++, row += 1 + rowbytes) {
+      uint8_t f = row[0], *cur = row + 1;
+      if(f > 4) { bad = "its image data has an invalid row filter"; goto done; }
+      for(size_t x = 0; type == 3 && x < rowbytes; x++) {
+        int l = x >= bpp ? cur[x - bpp] : 0, u = prev ? prev[x] : 0, ul = prev && x >= bpp ? prev[x - bpp] : 0;
+        cur[x] = (uint8_t)(cur[x] + (f == 1 ? l : f == 2 ? u : f == 3 ? (l + u) / 2 : f == 4 ? paeth(l, u, ul) : 0));
+      }
+      for(uint32_t x = 0; type == 3 && x < pw; x++) {
+        size_t bit = (size_t)x * depth;
+        unsigned index = (cur[bit / 8] >> (8 - depth - bit % 8)) & ((1u << depth) - 1);
+        if(index >= palette) { bad = "it uses colours outside its palette"; goto done; }
+      }
+      prev = cur;
+    }
+  }
+
+done:
+  free(z);
+  free(raw);
+  return bad;
+}
+
+
+#define PNG_FRAMES 600
+#define PNG_MOVING (64u << 20)   /* pixels in all of an animation's frames: the console's largest is 24 million */
+
+/* How many frames an animated PNG says it has; 0 for a still one. */
+uint32_t
+png_frames(const uint8_t *b, size_t n) {
+  for(size_t at = 8; n >= 20 && !memcmp(b, png_sig, 8) && at <= n - 12;) {
+    uint32_t len = be32(b + at);
+    if(len > n - at - 12 || !memcmp(b + at + 4, "IDAT", 4)) break;
+    if(!memcmp(b + at + 4, "acTL", 4) && len >= 4) return be32(b + at + 8);
+    at += 12 + (size_t)len;
+  }
+  return 0;
+}
+
+
+/* The frames of an animated PNG, whose chunks are otherwise in order: each inside the picture, numbered in order,
+   with sound image data of its own, and as many as it says. The first is the still picture (IDAT). */
+static const char *
+png_frames_check(const uint8_t *b, const chunk_t *c, int nc) {
+  static const char damaged[] = "its animation is damaged";
+  uint32_t w = be32(b + c[0].at + 8), h = be32(b + c[0].at + 12), said = 0, frames = 0, next = 0, fw = 0, fh = 0;
+  uint64_t pixels = 0;
+  int waiting = 0, still = 0;   /* a frame's header came, its data hasn't */
+  for(int i = 1; i < nc; i++) {
+    const uint8_t *d = b + c[i].at + 8;
+    if(!strcmp(c[i].type, "acTL")) {
+      if(said || frames || still || c[i].len != 8 || !(said = be32(d))) return damaged;
+      if(said > PNG_FRAMES) return "its animation has too many frames";
+    } else if(!strcmp(c[i].type, "fcTL")) {
+      if(!said || waiting || c[i].len != 26 || be32(d) != next++ || ++frames > said) return damaged;
+      uint32_t x = be32(d + 12), y = be32(d + 16);
+      fw = be32(d + 4);
+      fh = be32(d + 8);
+      if(!fw || !fh || fw > w || fh > h || x > w - fw || y > h - fh || d[24] > 2 || d[25] > 1) return damaged;
+      if(!still && (frames > 1 || fw != w || fh != h)) return damaged;
+      if((pixels += (uint64_t)fw * fh) > PNG_MOVING) return "its animation is too large to check";
+      waiting = 1;
+    } else if(!strcmp(c[i].type, "IDAT")) {
+      still = 1;
+      if(said && !frames) return damaged;   /* (the console's own all start with it) */
+      waiting = 0;
+    } else if(!strcmp(c[i].type, "fdAT")) {
+      int to = i;
+      if(!still || !waiting) return damaged;
+      for(; to < nc && !strcmp(c[to].type, "fdAT"); to++) {
+        if(c[to].len < 4 || be32(b + c[to].at + 8) != next++) return damaged;
+      }
+      if(png_data_check(b, c, nc, i, to, 4, fw, fh)) return damaged;
+      waiting = 0;
+      i = to - 1;
+    }
+  }
+  return frames != said || waiting ? damaged : NULL;
+}
+
+
+/* A PNG on its own, for the pictures that needn't have the console's own chunks: whole, with the chunks a decoder
+   needs once each and in order, none it must know that isn't in the standard, and sound image data. */
+int
+png_check_mem(const uint8_t *b, size_t n, char *why, size_t len) {
+  chunk_t *c = malloc(sizeof(chunk_t) * PNG_CHUNKS);
+  const char *bad = "it is not complete (a chunk or its checksum is damaged)";
+  int nc = c ? png_chunks_upto(b, n, c, 1) : -1, from = -1, to = -1, plte = -1;
+  if(nc < 2 || strcmp(c[0].type, "IHDR") || c[0].len != 13) goto done;
+  const uint8_t *ihdr = b + c[0].at + 8;
+  unsigned depth = ihdr[8], type = ihdr[9];
+  int depth_ok = depth == 8 || (depth == 16 && type != 3) || ((depth == 1 || depth == 2 || depth == 4) && (type == 0 || type == 3));
+  bad = "its header is damaged";
+  if(!depth_ok || ihdr[10] || ihdr[11]) goto done;
+  bad = "its parts are out of order, repeated or unknown";
+  for(int i = 1; i < nc; i++) {
+    if(!strcmp(c[i].type, "IDAT")) {
+      if(from < 0) from = i;
+      else if(to >= 0) goto done;   /* one run of them */
+      continue;
+    }
+    if(from >= 0 && to < 0) to = i;
+    if(!strcmp(c[i].type, "PLTE")) {
+      if(plte >= 0 || from >= 0 || !c[i].len || c[i].len % 3 || c[i].len > 768 || type == 0 || type == 4) goto done;
+      plte = i;
+    } else if(!strcmp(c[i].type, "tRNS")) {
+      uint32_t most = type == 0 ? 2 : type == 2 ? 6 : type == 3 && plte >= 0 ? c[plte].len / 3 : 0;
+      if(from >= 0 || !c[i].len || c[i].len > most || (type != 3 && c[i].len != most)) goto done;
+    } else if(!(c[i].type[0] & 0x20) && strcmp(c[i].type, "IEND")) {
+      goto done;   /* a chunk every decoder must know */
+    }
+  }
+  if(from < 0 || (type == 3 && plte < 0)) goto done;
+  bad = png_data_check(b, c, nc, from, to, 0, be32(ihdr), be32(ihdr + 4));
+  if(!bad) bad = png_frames_check(b, c, nc);
+done:
+  free(c);
+  if(bad) snprintf(why, len, "the PNG can't be used: %s", bad);
+  return bad ? -1 : 0;
+}
+
+
+/* A frame's header next to the console's for the same frame: the same length of time, and either the same place, size
+   and way of drawing, or the whole picture simply replaced (a picture of yours needn't move where the console's did).
+   The numbering is png_frames_check's. */
+static int
+frame_kept(const uint8_t *s, const uint8_t *c, const uint8_t *ihdr) {
+  static const uint8_t whole[8];
+  if(memcmp(s + 20, c + 20, 4)) return 0;
+  return (!memcmp(s + 4, c + 4, 16) && !memcmp(s + 24, c + 24, 2)) ||
+         (!memcmp(c + 4, ihdr, 8) && !memcmp(c + 12, whole, 8) && !c[24] && !c[25]);
+}
+
+
 int
 png_check_against(const uint8_t *stock, size_t sl, const uint8_t *cand, size_t cl, char *why, size_t len) {
   chunk_t *sc = malloc(sizeof(chunk_t) * PNG_CHUNKS), *cc = malloc(sizeof(chunk_t) * PNG_CHUNKS);
-  uint8_t *sz = NULL, *cz = NULL, *raw = NULL;
+  uint8_t *sz = NULL, *cz = NULL;
   int ret = -1, ns, nc;
   const char *bad = NULL;
 
@@ -104,7 +291,8 @@ png_check_against(const uint8_t *stock, size_t sl, const uint8_t *cand, size_t c
   if((nc = png_chunks(cand, cl, cc)) < 0) { bad = "it is not a complete PNG (a chunk or its checksum is damaged)"; goto done; }
 
   /* The same chunks apart from the image data: one run of IDAT chunks, at
-     the same place; everything else byte for byte. */
+     the same place; everything else byte for byte. An animated one keeps the console's frames: as many, each as long
+     (frame_kept), its data (one run of fdAT chunks) its own. */
   int i = 0, j = 0, s_from = -1, s_to = -1, c_from = -1, c_to = -1;
   while(i < ns || j < nc) {
     int s_idat = i < ns && !strcmp(sc[i].type, "IDAT"), c_idat = j < nc && !strcmp(cc[j].type, "IDAT");
@@ -114,6 +302,24 @@ png_check_against(const uint8_t *stock, size_t sl, const uint8_t *cand, size_t c
       for(c_from = j; j < nc && !strcmp(cc[j].type, "IDAT"); j++) {}
       s_to = i;
       c_to = j;
+      continue;
+    }
+    if(i < ns && j < nc && s_from >= 0 && !strcmp(sc[i].type, "fdAT") && !strcmp(cc[j].type, "fdAT")) {
+      if(cc[j].len < 6 || memcmp(cand + cc[j].at + 12, stock + sc[s_from].at + 8, 2)) {
+        bad = "its image data is compressed differently from the console's";
+        goto done;
+      }
+      while(i < ns && !strcmp(sc[i].type, "fdAT")) i++;
+      while(j < nc && !strcmp(cc[j].type, "fdAT")) j++;
+      continue;
+    }
+    if(i < ns && j < nc && !strcmp(sc[i].type, "fcTL") && !strcmp(cc[j].type, "fcTL") && sc[i].len == 26 && cc[j].len == 26) {
+      if(!frame_kept(stock + sc[i].at + 8, cand + cc[j].at + 8, cand + cc[0].at + 8)) {
+        bad = "its animation's timing or frames differ from the console's";
+        goto done;
+      }
+      i++;
+      j++;
       continue;
     }
     if(i >= ns || j >= nc || sc[i].len != cc[j].len || memcmp(stock + sc[i].at, cand + cc[j].at, 12 + (size_t)sc[i].len)) {
@@ -127,50 +333,15 @@ png_check_against(const uint8_t *stock, size_t sl, const uint8_t *cand, size_t c
   if(s_from < 0) { snprintf(why, len, "cannot read the system picture to compare against"); goto done_why; }
 
   /* The same zlib header, then a complete stream with the right checksum. */
-  size_t szl, czl, used;
+  size_t szl, czl;
   if(!(sz = png_idat(stock, sc, s_from, s_to, &szl)) || !(cz = png_idat(cand, cc, c_from, c_to, &czl))) {
     bad = "out of memory";
     goto done;
   }
   if(szl < 2 || czl < 6 || memcmp(sz, cz, 2)) { bad = "its image data is compressed differently from the console's"; goto done; }
-  if((cz[0] & 15) != 8 || (cz[0] >> 4) > 7 || (cz[1] & 0x20) || ((cz[0] << 8) | cz[1]) % 31) {
-    bad = "its image data has a damaged zlib header";
-    goto done;
-  }
-  const uint8_t *ihdr = stock + sc[0].at + 8;
-  uint32_t w = be32(ihdr), h = be32(ihdr + 4);
-  unsigned depth = ihdr[8], type = ihdr[9];
-  static const int channels_of[7] = {1, 0, 3, 1, 2, 0, 4};
-  int channels = type < 7 ? channels_of[type] : 0;
-  if(ihdr[12]) { bad = "interlaced pictures can't be checked"; goto done; }
-  if(!channels || !w || !h || !depth) { snprintf(why, len, "cannot read the system picture to compare against"); goto done_why; }
-  uint64_t bits = (uint64_t)w * channels * depth, rowbytes = (bits + 7) / 8, rawlen = (uint64_t)h * (1 + rowbytes);
-  if(rawlen > PNG_RAW_MAX) { bad = "it is too large to check"; goto done; }
-  if(!(raw = malloc((size_t)rawlen))) { bad = "out of memory"; goto done; }
-  long got = inflate_raw(cz + 2, czl - 6, &used, raw, (size_t)rawlen, (size_t)1 << ((cz[0] >> 4) + 8));
-  if(got != (long)rawlen || used != czl - 6 || adler32(raw, (size_t)rawlen) != be32(cz + czl - 4)) {
-    bad = "its image data is damaged or the wrong size";
-    goto done;
-  }
-
-  /* Valid row filters; in a palette picture, every pixel in the palette. */
-  size_t bpp = bits / w >= 8 ? (size_t)(bits / w / 8) : 1, palette = 0;
-  for(int k = 0; type == 3 && k < ns; k++) if(!strcmp(sc[k].type, "PLTE")) palette = sc[k].len / 3;
-  uint8_t *prev = NULL;
-  for(uint32_t y = 0; y < h; y++) {
-    uint8_t *row = raw + (size_t)y * (1 + rowbytes), f = row[0], *cur = row + 1;
-    if(f > 4) { bad = "its image data has an invalid row filter"; goto done; }
-    for(size_t x = 0; type == 3 && x < rowbytes; x++) {
-      int a = x >= bpp ? cur[x - bpp] : 0, b = prev ? prev[x] : 0, c = prev && x >= bpp ? prev[x - bpp] : 0;
-      cur[x] = (uint8_t)(cur[x] + (f == 1 ? a : f == 2 ? b : f == 3 ? (a + b) / 2 : f == 4 ? paeth(a, b, c) : 0));
-    }
-    for(uint32_t x = 0; type == 3 && x < w; x++) {
-      size_t bit = (size_t)x * depth;
-      unsigned index = (cur[bit / 8] >> (8 - depth - bit % 8)) & ((1u << depth) - 1);
-      if(index >= palette) { bad = "it uses colours outside its palette"; goto done; }
-    }
-    prev = cur;
-  }
+  if(stock[sc[0].at + 8 + 12]) { bad = "interlaced pictures can't be checked"; goto done; }
+  if((bad = png_data_check(cand, cc, nc, c_from, c_to, 0, be32(cand + cc[0].at + 8), be32(cand + cc[0].at + 12)))) goto done;
+  if((bad = png_frames_check(cand, cc, nc))) goto done;
   ret = 0;
 
 done:
@@ -180,7 +351,6 @@ done_why:
   free(cc);
   free(sz);
   free(cz);
-  free(raw);
   return ret;
 }
 

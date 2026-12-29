@@ -15,7 +15,7 @@ async function readZip(file) {
   const dec = new TextDecoder();
   const entries = [];
   for (let n = 0; n < count; n++) {
-    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error("Damaged zip file");
+    if (p + 46 > buf.length || dv.getUint32(p, true) !== 0x02014b50) throw new Error("Damaged zip file");
     const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
     const crc = dv.getUint32(p + 16, true), size = dv.getUint32(p + 20, true);
     const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), commentLen = dv.getUint16(p + 32, true);
@@ -24,6 +24,7 @@ async function readZip(file) {
     p += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith("/")) continue;
     if (flags & 1) throw new Error("Encrypted zip files are not supported");
+    if (local + 30 > buf.length) throw new Error("Damaged zip file");
     const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
     const data = buf.subarray(start, start + size);
     /* the file's bytes, checked against the zip's CRC (a stored file's are a view of the zip, not a copy) */
@@ -31,8 +32,11 @@ async function readZip(file) {
       let out;
       if (method === 0) out = data;
       else if (method === 8) {
-        if (typeof DecompressionStream === "undefined") throw new Error("This browser cannot unzip; use a current Chrome, Edge, Firefox or Safari");
-        out = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+        let inflate;
+        try { inflate = new DecompressionStream("deflate-raw"); }
+        catch (e) { throw new Error("This browser cannot unzip; use a current Chrome, Edge, Firefox or Safari"); }
+        try { out = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(inflate)).arrayBuffer()); }
+        catch (e) { throw new Error(`${name} is damaged`); }
       } else throw new Error(`${name}: unsupported compression`);
       if (crc32(out) !== crc) throw new Error(`${name} is damaged (checksum mismatch)`);
       return out;
@@ -105,7 +109,9 @@ async function exportTheme(id) {
     const choices = cleanChoices(await fetch(`/api/theme/choices?${q({ id })}`).then(r => r.ok ? r.json() : {}).catch(() => ({})));
     if (Object.keys(choices).length) out.push({ path: "choices.json", data: new TextEncoder().encode(JSON.stringify({ v: 1, ...choices })) });
     p.set(`Exporting ${t.name}: checksums…`, 1);
-    out.push({ path: CHECKSUMS, data: exportChecksums(out) });
+    const list = checksumList(out), signing = await api("GET", "/api/signing");
+    const signature = signing.name ? await api("POST", "/api/signing/export", { digest: listDigest(list) }) : null;
+    out.push({ path: CHECKSUMS, data: exportChecksums(list, signature) });
     const zip = makeZip(out);
     const back = await readZip(new File([zip], "check.zip"));   /* verify before handing it over */
     if (back.length !== out.length || await checkExport(back) !== "checked") throw new Error("export did not verify");
@@ -116,7 +122,7 @@ async function exportTheme(id) {
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     const mb = (zip.size / 1048576).toFixed(zip.size < 10485760 ? 1 : 0);
     p.done(`Saved ${id}.zip: ${describeFiles(files.map(f => f.path)) || "no theme files"}` +
-      `${songs.length ? `, ${plural(songs.length + 1, "song")}` : t.music ? ", the song" : ""}, ${mb} MB, verified.`, "ok");
+      `${songs.length ? `, ${plural(songs.length + 1, "song")}` : t.music ? ", the song" : ""}, ${mb} MB, verified${signature ? ` and signed as ${signature.name}` : ""}.`, "ok");
   } catch (e) { p.done(e.message, "err"); }
 }
 
@@ -137,6 +143,22 @@ function describeFiles(paths) {
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
 }
 
+/* The plugin checks a WebP's structure but can't decode one; the browser can. (The console's own are store pictures
+   by a PNG's name, so it goes by what the file holds.) */
+async function opensHere(blob) {
+  try { (await createImageBitmap(blob)).close(); }
+  catch { throw new Error("the picture is damaged"); }
+}
+
+/* Whose signature it is, as far as this console can tell: the name is the signer's own choice, the code is the key's. */
+function signedBy(name, s) {
+  const who = `Signed by ${name} (${s.code})`;
+  if (s.mine) return `${who}, this console's own signature.`;
+  if (s.seen) return `${who}, the same signer as a theme you imported before.`;
+  if (s.other) return `${who}. This is not the ${name} of a theme you imported before (${s.other}).`;
+  return `${who}, new to this console.`;
+}
+
 function parseIni(text) {
   const out = {};
   text.split(/\r?\n/).forEach(l => { const i = l.indexOf("="); if (i > 0) out[l.slice(0, i).trim()] = l.slice(i + 1).trim(); });
@@ -149,6 +171,12 @@ async function importEntries(entries, fallbackName) {
   const prefix = ini ? ini.path.slice(0, -"theme.ini".length) : "";
   /* Before anything is made: every file as exported, or nothing. */
   const checked = await checkExport(entries, prefix);
+  const signature = checked === "checked" ? await exportSignature(entries, prefix) : null;
+  let signer = null;
+  if (signature) {
+    try { signer = await api("POST", "/api/signing/check", signature); }
+    catch (e) { throw new Error(`This theme wasn't imported: ${e.message}.`); }
+  }
   const music = entries.find(e => e.path === prefix + "music.wav");
   /* A playlist: its other songs (music2.wav …) and their order; only songs that are in the zip, and none without music.wav. */
   const songs = [];
@@ -202,8 +230,12 @@ async function importEntries(entries, fallbackName) {
   const total = files.length + (music ? 1 : 0) + extra.length + (convert ? 1 : 0);
   for (let i = 0; i < files.length; i++) {
     p.set(`Importing ${name}… ${i + 1}/${total}`, i / total, (i + 1) / total);
-    try { await uploadVerified("/api/theme/file", { id, path: files[i].asset }, await files[i].blob()); ok++; added.push(files[i].asset); }
-    catch (e) { skipped++; why.push(`${baseName(files[i].asset)}: ${e.message}`); }
+    try {
+      const blob = await files[i].blob();
+      if (sniffImage(new Uint8Array(await blob.slice(0, 16).arrayBuffer())) === "image/webp") await opensHere(blob);
+      await uploadVerified("/api/theme/file", { id, path: files[i].asset }, blob);
+      ok++; added.push(files[i].asset);
+    } catch (e) { skipped++; why.push(`${baseName(files[i].asset)}: ${e.message}`); }
     p.set(`Importing ${name}… ${i + 1}/${total}`, (i + 1) / total);
   }
   if (music) {
@@ -251,9 +283,10 @@ async function importEntries(entries, fallbackName) {
   await refreshStatus();
   const got = describeFiles(added) || "no theme files";
   const unchecked = checked === "none" ? " It was exported before 2.03 or by another tool, so it couldn't be checked for changes." : "";
+  const by = signer ? ` ${signedBy(signature.name, signer)}` : unchecked ? "" : " It isn't signed.";
   p.done(skipped
-    ? `Imported ${name}: ${got}, verified. ${skipped} skipped (not on this firmware or not valid here): ${why.slice(0, 2).join("; ")}.${unchecked}`
-    : `Imported ${name}: ${got}, all verified.${unchecked}`, skipped || unchecked ? "" : "ok");
+    ? `Imported ${name}: ${got}, verified. ${skipped} skipped (not on this firmware or not valid here): ${why.slice(0, 2).join("; ")}.${unchecked}${by}`
+    : `Imported ${name}: ${got}, all verified.${unchecked}${by}`, skipped || unchecked || (signer && signer.other) ? "" : "ok");
   if (state.route === "library") render();
 }
 

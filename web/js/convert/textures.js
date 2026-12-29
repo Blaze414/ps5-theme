@@ -166,7 +166,7 @@ async function fileForAsset(file, asset) {
   if (asset.kind === "texture") return textureForAsset(file, asset.path, attachProgress);
   if (isImage(asset)) return imageForAsset(file, asset.path);
   if (asset.kind === "audio") return soundForAsset(file, asset.path);
-  return file;  /* fonts, JSON, video: the console validates against the stock file */
+  return file;  /* fonts, video: the console validates against the stock file */
 }
 
 let attachProgress = null;

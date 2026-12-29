@@ -6,7 +6,9 @@
      at9      at9_validate against a stock ATRAC9 file
      wav      wav_probe, and the policy's audio check against a stock WAV
      image    image_probe (PNG, JPEG, WebP headers)
-     json     the policy's JSON check against a stock JSON
+     picture  image_check_mem: a whole PNG (animated and interlaced too), JPEG
+              or WebP
+     video    video_check: an MP4's boxes and tables
      svg      the policy's SVG check
      rco      rco_validate against a stock resource file (interface pictures)
      png      png_check_against: a PNG against the console's own (a palette
@@ -118,7 +120,7 @@ LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
   } else if(!strcmp(target, "preview")) {
     uint8_t *rgba = NULL;
     uint32_t w, h;
-    if(!texture_preview_mem(d, n, n & 1 ? 4096 : 0, &rgba, &w, &h)) free(rgba);
+    if(!texture_preview_mem(d, n, n & 1 ? 4096 : 0, &rgba, &w, &h)) big_free(rgba);
   } else if(!strcmp(target, "png-pixels")) {
     uint32_t w, h, w2, h2;
     size_t len;
@@ -137,7 +139,7 @@ LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
       size_t len;
       uint32_t w, h;
       if(rgba && (out = texture_encode_like(d, n, rgba, &len)) && texture_preview_mem(out, len, 0, &pic, &w, &h)) abort();
-      free(pic);
+      big_free(pic);
       free(out);
       free(rgba);
     }
@@ -159,26 +161,30 @@ LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     image_info_t i;
     put(d, n);
     image_probe(cand, &i);
-  } else if(!strcmp(target, "json")) {
+  } else if(!strcmp(target, "picture")) {
+    image_info_t i;
+    if(!image_probe_mem(d, n, &i)) image_check_mem(d, n, i.format, why, sizeof(why));
+  } else if(!strcmp(target, "video")) {
     put(d, n);
-    check_json(cand, stock("stock.json"), why, sizeof(why));
+    video_check(cand, why, sizeof(why));
   } else if(!strcmp(target, "svg")) {
     put(d, n);
     check_svg(cand, why, sizeof(why));
   } else if(!strcmp(target, "png")) {
-    static uint8_t *stock_png;
-    static size_t stock_png_len;
-    if(!stock_png) {
-      FILE *f = fopen(stock("stock-palette.png"), "rb");
-      if(!f) abort();
-      fseek(f, 0, SEEK_END);
-      stock_png_len = ftell(f);
-      fseek(f, 0, SEEK_SET);
-      stock_png = malloc(stock_png_len);
-      if(fread(stock_png, 1, stock_png_len, f) != stock_png_len) abort();
-      fclose(f);
+    static uint8_t *stock_png[2];                /* a palette picture, a moving one */
+    static size_t stock_png_len[2];
+    for(int i = 0; i < 2; i++) {
+      if(!stock_png[i]) {
+        FILE *f = fopen(stock(i ? "stock-moving.png" : "stock-palette.png"), "rb");
+        if(!f || fseek(f, 0, SEEK_END)) abort();
+        stock_png_len[i] = ftell(f);
+        rewind(f);
+        stock_png[i] = malloc(stock_png_len[i]);
+        if(fread(stock_png[i], 1, stock_png_len[i], f) != stock_png_len[i]) abort();
+        fclose(f);
+      }
+      png_check_against(stock_png[i], stock_png_len[i], d, n, why, sizeof(why));
     }
-    png_check_against(stock_png, stock_png_len, d, n, why, sizeof(why));
   } else if(!strcmp(target, "rco")) {
     put(d, n);
     rco_validate(cand, stock("stock.rco"), why, sizeof(why));

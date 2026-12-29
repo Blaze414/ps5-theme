@@ -1455,11 +1455,12 @@ const ATRAC9 = { parseFile, decode, encode, downmixRms, fitsProfile, At9Error, G
 if (typeof module !== "undefined" && module.exports) module.exports = ATRAC9;
 else root.ATRAC9 = ATRAC9;
 
-// Loaded as a Web Worker: encode on request, so the page stays responsive.
+// Loaded as a Web Worker: encode (or tell how loud a file is) on request, so the page stays responsive.
 if (typeof window === "undefined" && typeof importScripts === "function") {
   self.onmessage = async e => {
-    const { stock, left, right, intro } = e.data;
+    const { stock, left, right, intro, loudnessOf } = e.data;
     try {
+      if (loudnessOf) return self.postMessage({ loudness: downmixRms(parseFile(loudnessOf)) });
       const res = await encode(stock, left, right, f => self.postMessage({ progress: f }), intro);
       self.postMessage({ result: res }, [res.bytes.buffer]);
     } catch (err) {
