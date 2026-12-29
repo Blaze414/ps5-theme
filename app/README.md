@@ -4,7 +4,7 @@
 
 # Themes App
 
-Choose and apply a theme with the controller, on the console, with no phone and no browser. Version 1.14, title
+Choose and apply a theme with the controller, on the console, with no phone and no browser. Version 1.15, title
 PPSA97103, built on [ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui) (the kit Streambert
 Native runs on). It needs PS5 Themes 2.01 or newer, and carries 2.17, which it starts when none is running. To install it, see
 [Themes App](../README.md#themes-app) in the main README.

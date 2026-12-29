@@ -496,6 +496,8 @@ used as a still picture. A very detailed picture on an icon with many frames
 can come to more than the 8 MB one picture may have; the page says so before
 anything is sent.
 
+![Interface icons that move: the bar for the picked icon, Download, and the grid of all 42, a blue dot on the ones the theme changes](screenshots/moving-icons.png)
+
 ### Control Center
 
 Its own part under Home screen: a drawing of the Control Center's icons, the

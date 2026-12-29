@@ -69,9 +69,10 @@
 .tile .tag { position: absolute; top: 16px; left: 16px; z-index: 1; }
 
 .rows { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
-/* A row of a list: what it is, then its picture and buttons, on one line (on a phone, one under the other). */
+/* A row of a list: what it is, then its picture and buttons, on one line (on a phone, one under the other). Many
+   buttons wrap rather than take the name's room. */
 .row-item {
-  display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: 16px;
+  display: grid; grid-template-columns: minmax(min(12rem, 40%), 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: 16px;
   align-items: center; padding: 12px 16px; border-radius: var(--radius); background: rgba(255, 255, 255, .04);
   transition: box-shadow .15s, background .15s;
 }

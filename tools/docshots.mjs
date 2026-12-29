@@ -256,9 +256,30 @@ try {
       if (!want(file)) continue;
       await go(`#/edit/${theme}/${part}`, partReady(part), `${theme} ${part}`);
       if (part === "tiles") await waitFor(`!document.querySelector("#pane").textContent.includes("Reading…")`, "the tiles' names", 180000).catch(() => console.log("tile names still loading"));
+      if (part === "appearance") await waitFor(`!document.querySelector("#pane").textContent.includes("Drawing…")`, "the look's drawing", 120000);
       if (part === "control-center") await waitFor(`!!document.querySelector("#cc-stage canvas") && !!ccPart.changed`, "the Control Center's drawing");
       await tidy(".savebar{display:none !important} header{position:static !important}");
       await shoot(file, await boxOf("#pane", 0, maxH));
+    }
+    if (want("moving-icons.png")) {   /* the console's own moving icons come from its interface file, not a request: stood in on the page */
+      await go("#/edit/yakuza-0/animations", partReady("animations"), "Animations");
+      await waitFor(`!!document.querySelector(".mv-icons .cc-icon.replaced")`, "the moving icons", 600000);
+      await run(`(() => { document.querySelector(".mv-icons .cc-icon.replaced[data-id*=download]:not(.light)").click(); return 1; })()`);
+      await tidy(".savebar{display:none !important} header{position:static !important}");
+      const own = await run(`(() => { for (const i of document.querySelectorAll(".mv-icons .cc-icon:not(.replaced) img")) i.src = "data:image/png;base64,${STAND_IN.toString("base64")}";
+        return !!document.querySelector(".mv-icons .cc-icon.replaced[aria-pressed=true]") && document.querySelectorAll(".mv-icons .cc-icon.replaced").length; })()`);
+      if (!own) throw new Error("the moving icon picked is the console's own: not taken");
+      await sleep(1200);
+      const r = await run(`(() => { const g = document.querySelector(".mv-icons");
+        const h = [...document.querySelectorAll("#pane h3")].find(e => e.textContent === "Interface icons that move"); h.scrollIntoView({ block: "start" });
+        const a = h.getBoundingClientRect(), b = g.getBoundingClientRect(), q = document.querySelector("#pane").getBoundingClientRect();
+        return { x: q.left + scrollX, y: a.top + scrollY - 12, w: q.width, h: Math.min(b.bottom - a.top + 28, 1100) }; })()`);
+      await shoot("moving-icons.png", r);
+    }
+    if (want("game-background.png")) {
+      await go("#/edit/yakuza-0/titles", partReady("titles") + ` && !!document.querySelector(".game-bg")`, "Games and apps");
+      await tidy(".savebar{display:none !important} header{position:static !important}");
+      await shoot("game-background.png", await boxOf(".game-bg", 0, 900));
     }
     if (want("sounds.png") || want("interface-sounds.png")) {
       await go("#/edit/yakuza-0/sounds", partReady("sounds"), "Sounds");
@@ -298,7 +319,7 @@ try {
         await run(`(() => { state.filters.titles = "Yakuza"; renderAspect(aspectById("titles")); return 1; })()`);
         await sleep(2500);
         await tidy(".savebar{display:none !important} header{position:static !important}");
-        await shoot("manager-games.png", await boxOf("#pane", 0, 1500));
+        await shoot("manager-games.png", await boxOf("#pane", 0, 1566));
         await run(`(() => { state.filters.titles = ""; renderAspect(aspectById("titles")); return 1; })()`);
       }
     }

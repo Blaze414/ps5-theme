@@ -95,6 +95,8 @@ holds paths, title IDs and your console's network address on your own network, n
 | Release | Console | Firmware | Jailbreak | Result |
 |---|---|---|---|---|
 | 1.80 | PS5 | 13.42 | etaHEN 2.5B (unified), PS5 Payload Manager | the update from 1.79, Apply again (2.0 s), three rests in a row, each woke; steps 4, 6 and 8 on 1.73 to 1.79 |
+| 2.24 (a test build) | PS5 | 13.42 | PS5 Payload Manager, OnionHEN | the update from 2.23 after a rest, No theme, the theme again, several more rests, each woke; a shutdown as a game started, with OnionHEN's Unlock HFR/VRR attributes on (see [Challenges](challenges.md#a-shutdown-as-a-game-starts)) |
+| 2.25 (a pre-release) | PS5 | 13.42 | PS5 Payload Manager, OnionHEN | the update from 2.24 after a rest, the theme kept on; the tiles listed by name; a game started about a minute after the wake |
 
 **Independent results** (from anyone else): none yet. Yours would be the first; it is the most useful thing a
 non-programmer can give this project.

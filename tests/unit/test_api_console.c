@@ -45,6 +45,9 @@ assets(void) {
   ASK("GET /api/assets", 200, "{\"path\":\"/system_ex/vsh_asset/One.png\",\"size\":12,\"kind\":\"image\"}"); CHECK(said("/user/appmeta/PPSA01234/icon0.png\",\"size\":3")); CHECK(!said("two.sprx") && !said("l.png") && !said(".h.png")); answer_is_json();
   ASK("GET /api/assets?q=ONE.", 200, "One.png"); CHECK(!said("icon0")); ASK("GET /api/assets?kind=texture", 200, "three.dds"); CHECK(!said("One.png")); ASK("GET /api/assets?limit=1", 200, "\"truncated\":true"); answer_is_json(); static const char *const lim[] = { "0", "-5", "x", "99999999999999" }; for(int i = 0; i < 4; i++) { char u[80]; snprintf(u, sizeof(u), "GET /api/assets?limit=%s", lim[i]); ASK(u, 200, "assets"); answer_is_json(); }
   ASK("GET /api/asset?path=/user/appmeta/PPSA01234/icon0.png", 200, "hi"); ASK("GET /api/asset?path=/user/appmeta/PPSA01234/param.json", 200, "{}");
+  /* a system tile's name; no other JSON of the system's */
+  unit_run("mkdir -p /system_ex/rnps/apps/NPXS40037/appdb/default && echo '{}' > /system_ex/rnps/apps/NPXS40037/appdb/default/param.json && echo '{}' > /system_ex/rnps/apps/NPXS40037/appdb/default/other.json && echo '{}' > /system_ex/rnps/apps/NPXS40037/param.json");
+  ASK("GET /api/asset?path=/system_ex/rnps/apps/NPXS40037/appdb/default/param.json", 200, "{}"); ASK("GET /api/asset?path=/system_ex/rnps/apps/NPXS40037/appdb/default/other.json", 403, "themable"); ASK("GET /api/asset?path=/system_ex/rnps/apps/NPXS40037/param.json", 403, "themable");
   static const char *const no[] = { "", "/etc/passwd", "/user/appmeta/PPSA01234/l.png", "/user/appmeta/PPSA01234", "/user/appmeta/../../etc/passwd", "/user/appmeta/PPSA01234/none.png" }; for(int i = 0; i < 6; i++) { char u[200]; snprintf(u, sizeof(u), "GET /api/asset?path=%s", no[i]); ASK(u, 403, "themable"); }
 }
 

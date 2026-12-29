@@ -69,6 +69,7 @@ The problems met while building this, and how each was solved. Part of the [PS5 
 - [A tile that kept its old picture](#a-tile-that-kept-its-old-picture)
 - [Starting the plugin from the app](#starting-the-plugin-from-the-app)
 - [A preview without the console's look](#a-preview-without-the-consoles-look)
+- [A shutdown as a game starts](#a-shutdown-as-a-game-starts)
 
 ## Writing to a read-write system partition
 
@@ -1414,3 +1415,23 @@ PlayStation 2 look showed none of its pieces. **Solution (plugin 2.04, app 1.5):
 the console's settings and reports it in its status (`look`), and the app draws with it (the manager's preview has
 a choice of look instead). A theme made
 for another look says so in the preview, with where to change it on the console.
+
+## A shutdown as a game starts
+
+On 28 and 29 December 2026 the author's console shut itself down three times, each time as the same game was
+started. The first two, on earlier builds, left only an error in the console's history: CE-108262-9, naming
+SceShellCore. The third, on 2.24, came with the kernel log recording, which holds the system's crash report: SceShellCore, the console's main system program, stopped on a
+page fault in the same millisecond it was told to start the game, and the console turned off 14 seconds later.
+
+**Where.** The address of the crash is, to the byte, the one OnionHEN had logged for the code it adds to SceShellCore
+for its option **Unlock HFR/VRR attributes**, which runs each time a game or app starts. The first instruction of that
+code can't fail the way the report says, so its bytes had most likely been changed since an app started normally
+under three minutes earlier.
+
+**What isn't known** is what changed them. PS5 Themes has no code that writes into another program's memory, but it was
+running each time. The first two shutdowns look the same and have no report to show it. The history also names
+SceShellCore once on 21 December, under a minute after a theme was applied on 2.07; why isn't known either.
+
+**What to do.** Turn that option off in OnionHEN and restart the console: switching it off alone may leave the call in
+place until the restart. With it off, the same steps (No theme, the theme again, rest mode, the game) ran once without
+a crash, and the game started normally again after a rest on 2.25. Two runs don't prove it.

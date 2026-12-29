@@ -34,7 +34,7 @@ background and logo in a theme.
 *Black Myth: Wukong with an icon and a background chosen in a theme. The
 game's artwork belongs to its publisher.*
 
-![The Games and apps part of the manager: Icon style, then the list searched for two games](screenshots/manager-games.png)
+![The Games and apps part of the manager: Icon style, then the background behind games and apps; the list of games follows](screenshots/manager-games.png)
 
 **To undo** one game's pictures, press **Reset** on its row, then **Save**
 and **Apply**. **No theme** in the library takes the whole theme off.
@@ -63,6 +63,8 @@ for all of them (since 2.20). In **Games and apps**, under **Background behind g
 - **A picture of yours:** any picture; it is cut to the screen's shape as the theme's other pictures are.
 
 Then press **Save** and **Apply**, and use rest mode if the console says to.
+
+![Background behind games and apps: each one's own, the theme's background or a picture of yours](screenshots/game-background.png)
 
 - **A background you gave one game by hand** stays. That is also how to leave a game out.
 - **Games installed later** get it by themselves about 2 minutes after the install, while the theme is applied.

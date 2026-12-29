@@ -20,9 +20,9 @@ the plugin stops, and the plugin puts your theme back each time etaHEN starts.
 
 ![The theme library](docs/screenshots/library.png)
 
-Version 2.24. Themes App 1.14. Developed and tested on a PS5 with firmware
-13.42, both with etaHEN 2.5B (unified build) and on its own from PS5 Payload
-Manager.
+Version 2.25. Themes App 1.15. Developed and tested on a PS5 with firmware
+13.42, with etaHEN 2.5B (unified build) and on its own from PS5 Payload
+Manager; the builds since 2.05 with Payload Manager and OnionHEN (1.0.0-beta10).
 
 > **About the screenshots.** They were taken from the author's own console.
 > The test themes in them use Peanuts and Yakuza 0 artwork, and the games
@@ -96,6 +96,10 @@ Manager.
   PlayStation 2, 3 and 4 themes, with placement and see-through parts, and a
   preview drawn from the very textures the console will use (see
   [Appearance themes](docs/appearance-themes.md)).
+- **Interface icons, still and moving.** Your own pictures for the icons of
+  the menus, Settings and the Control Center, and for the 42 that move:
+  batteries charging, downloads, Wi-Fi connecting and so on (see
+  [Interface icons that move](docs/manager.md#interface-icons-that-move)).
 - **Fonts.** Replace the text fonts the home screen and Settings draw with,
   for the home screen only (see [Fonts](docs/fonts.md)).
 - **Home music editor.** Pick the part of a song to use, an optional loop
@@ -127,6 +131,9 @@ Manager.
 - **Comes back by itself.** The applied theme is put back every time etaHEN
   starts the plugin, after a reboot or an update. Only **No theme**
   stops it.
+- **Careful after a crash.** If the console went down with a theme on, the
+  theme stays off at the next start until you put it back (since 2.23, see
+  [After a crash of the console](docs/how-it-works.md#after-a-crash-of-the-console)).
 - **Leaves room for the console.** The plugin keeps 1 GB of the console's
   storage free for its own saves and records, and refuses a file that would
   eat into it (see
@@ -353,7 +360,7 @@ the table says where each one is now.
 
 ## Firmware support and known limits
 
-- Built for firmware up to 13.60; tested on 13.42 with etaHEN 2.5B unified.
+- Built for firmware up to 13.60; tested on 13.42 only.
 - On other firmware, the asset list, sandbox views and tile registration are
   all discovered on the console, but they haven't been tried there. If a
   theme doesn't show, leave and re-enter the home screen, or jailbreak again;
@@ -378,8 +385,12 @@ the table says where each one is now.
 - Interface pictures: the console reads its resource files when the
   interface starts, so changed ones show after rest mode or a restart. The
   numbered test drew nothing beside the **Games** and **Media** tabs on 13.42.
-  Whether the console draws your own picture inside a vector icon hasn't
-  been seen on the console yet.
+- **With OnionHEN, turn off Unlock HFR/VRR attributes** (Game Tools, 120Hz &
+  HFR/VRR), then restart the console. With it on, the author's console shut
+  down as a game started, and the console's crash report points into the code
+  that option adds. What damaged that code isn't known, and PS5 Themes was
+  running too, so it isn't ruled out (see
+  [A shutdown as a game starts](docs/challenges.md#a-shutdown-as-a-game-starts)).
 - etaHEN's plugin **Stop** ends the plugin at once, with no chance to tidy
   up: overlays stay until you choose **No theme** in the library, start the
   plugin again, or reboot. It also can't put the plugin's root folder back

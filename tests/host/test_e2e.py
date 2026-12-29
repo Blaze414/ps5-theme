@@ -610,7 +610,7 @@ S = {}  # shared state between ordered tests
 
 def t_startup():
     s = status()
-    assert s["fw"] == "13.42" and s["version"] == "2.24" and s["themes"] == [], s
+    assert s["fw"] == "13.42" and s["version"] == "2.25" and s["themes"] == [], s
     listing = open(f"{BASE}/dump/assets-v2-13.42.txt").read()
     assert f"{VSH}/bg_hub_default.dds.zst" in listing
     assert f"{HOME}/bg.png" in listing and "/mnt/rnps/apps/NPXS40099/a.png" in listing
@@ -1502,10 +1502,10 @@ def t_update_from_plain_elf():
         old = time.time() - 120
         os.utime(dropped, (old, old))
         end = time.time() + 30
-        while os.path.exists(dropped):
+        while "update: removed ps5-theme.elf from the update folder (9.98, not newer than this copy)" not in log_text():   # (said once it is gone)
             assert time.time() < end, "the update folder still holds the copy that is running"
             time.sleep(0.5)
-        assert "update: removed ps5-theme.elf from the update folder (9.98, not newer than this copy)" in log_text()
+        assert not os.path.exists(dropped)
     finally:
         if os.path.exists(dropped):
             os.unlink(dropped)
@@ -7312,7 +7312,7 @@ def t_home_screen_crashes_now_and_then():
         closes(True)                                        # (a rest between them changes nothing)
         closes(False)
         s = wait_applied("")
-        assert s["result"] == "Night was taken down: the home screen crashed 3 times within a day with it applied.", s
+        assert s["result"].endswith(" was taken down: the home screen crashed 3 times within a day with it applied."), s   # (an earlier test renames it)
         assert s["active"] == "none" and not mounts_on(HOME)
     finally:
         if os.path.exists(flag):
@@ -7757,6 +7757,7 @@ TESTS = [t_startup, t_console_look, t_ui_and_icon_served, t_mutations_need_token
 def main():
     build_console()
     if "--serve" in sys.argv:
+        ENV["PS5THEME_TEST_AUTOSTYLE_SETTLE"] = "5"   # (its games are not still installing for the page's first 5 minutes)
         # realistic home backgrounds: 4K BC7 like the console's (content is test data)
         big = dds_bc7(3840, 2160, fill=bytes(random.Random(3).randbytes(3840 * 2160)))
         for name in ("bg_hub_default", "Library_BG_blue_Low_Angle_001", "bg_NPXS40037", "bg_image_load_error"):

@@ -11,7 +11,7 @@ endif
 .DELETE_ON_ERROR:   # never leave a program that failed its checks, or has no seal
 
 TITLE_ID := THEM00001
-VERSION  := 2.24
+VERSION  := 2.25
 
 ELF    := ps5-theme.elf
 PLUGIN := ps5-theme.plugin

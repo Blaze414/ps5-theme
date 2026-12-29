@@ -314,10 +314,10 @@ api_get_asset(request_t *req) {
   char asset[512];
 
   get_param(req->query, "path", asset, sizeof(asset));
-  /* A title's param.json or param.sfo may be read (for its name), never
+  /* A title's param.json or param.sfo, and a system tile's (in an appdb folder), may be read (for its name), never
      replaced. */
   const char *base = strrchr(asset, '/');
-  int title_info = !strncmp(asset, APPMETA_DIR "/", sizeof(APPMETA_DIR)) && base &&
+  int title_info = (!strncmp(asset, APPMETA_DIR "/", sizeof(APPMETA_DIR)) || strstr(asset, "/appdb/")) && base &&
                    (!strcmp(base, "/param.json") || !strcmp(base, "/param.sfo"));
   if(!asset_path_valid(asset) || (asset_kind(asset) == KIND_BLOCKED && !title_info)) {
     return respond_error(req->fd, 403, "not a themable system asset");
