@@ -173,6 +173,17 @@ await test("tiles and games are listed by name, beside many buttons too", async 
   const w = await run("Math.min(...[...document.querySelectorAll('#pane .row-item .info')].map(e => e.getBoundingClientRect().width))"); assert.ok(w >= 100, `a name has ${w} px`); assert.ok(await run("document.documentElement.scrollWidth <= innerWidth"), "the page is wider than the window");
   await send("Emulation.clearDeviceMetricsOverride");
 });
+await test("a card's More", async () => {
+  const other = await run(`createTheme(uniqueName("Kept"), "any")`); await go("#/settings"); await go("#/library");
+  const more = `document.querySelector('[data-act=delete][data-id="${other}"]').closest('.more')`, del = `[data-act=delete][data-id="${other}"]`, open = () => run(`${more}.open`), seen = () => run(`document.querySelector('${del}').checkVisibility()`);
+  const tall = () => run("[...document.querySelectorAll('.card')].map(c => Math.round(c.getBoundingClientRect().height)).join()"), was = await tall();
+  assert.ok(!await seen(), "Delete shows before More is pressed"); await run(`${more}.querySelector('summary').click()`); assert.ok(await seen()); assert.equal(await tall(), was, "opening it moved the cards");
+  await run("document.querySelector('.more:not([open]) summary')?.click()"); assert.ok(!await open(), "two open at once"); await run(`${more}.querySelector('summary').click()`);
+  await press(del); assert.ok(await open(), "closed at the first press of Delete"); assert.match(await run(`document.querySelector('${del}').textContent`), /Press again/);
+  await run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"); await sleep(50); assert.ok(!await open()); assert.ok(await run(`document.activeElement === ${more}.querySelector('summary')`));
+  await run(`${more}.querySelector('summary').click()`); assert.equal(await run(`document.querySelector('${del}').textContent`), "Delete"); await press(del); await run("renderLibrary()"); await run(`${more}.querySelector('summary').click()`); await press(del); assert.ok(await theme(other), "deleted at one press of Delete");
+  await run("document.querySelector('h1').click()"); assert.ok(!await open(), "a press elsewhere leaves it open");
+});
 await test("the console goes away and comes back", async () => {
   await go("#/library"); await send("Network.enable"); await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }); await sleep(2500); await run("Promise.allSettled([refreshStatus(), openThemePart(state.status.themes[0].id)])");
   await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); await sleep(2500); assert.ok(await run("!!state.status && state.status.themes.length > 0 && !document.querySelector('.gate')")); await idle();
@@ -211,7 +222,7 @@ await test("icon style and one background behind games", async () => {
   await press("[data-act=title-pic]", F.image); await until("!!document.querySelector('[data-act=title-reset]')", "a game's picture can be put back"); await press("[data-act=title-reset]");
 });
 await test("a picture's placement is changed, and its original is gone", async () => {
-  await go(`#/edit/${id}/appearance`); await press("#pane [data-act=attach-group]", F.image); const p = await run("[...state.files.keys()].find(p => /vsh_asset.*(ps\\d|control_center|homeui)/.test(p))"); assert.ok(p, "nothing was put in"); for (const v of await run("[...new Set([...document.querySelectorAll('[data-act=place-pick]')].map(e => e.dataset.v))]")) await press(`[data-act=place-pick][data-path="${p}"][data-v="${v}"]`);
+  await go(`#/edit/${id}/appearance`); await press("#pane [data-act=attach-group]", F.image); const p = await run("[...state.files.keys()].find(p => /vsh_asset.*(ps\\d|control_center|homeui)/.test(p))"); assert.ok(p, "nothing was put in"); await until("!!document.querySelector('.row-item > .opts.place')", "its placements"); for (const w of [1024, 390]) { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 800, deviceScaleFactor: 1, mobile: false }); assert.ok(await run("(e => e.getBoundingClientRect().top >= e.parentElement.querySelector('.info').getBoundingClientRect().bottom - 1)(document.querySelector('.row-item > .opts.place'))"), `the placements are beside the name at ${w}`); } await send("Emulation.clearDeviceMetricsOverride"); for (const v of await run("[...new Set([...document.querySelectorAll('[data-act=place-pick]')].map(e => e.dataset.v))]")) await press(`[data-act=place-pick][data-path="${p}"][data-v="${v}"]`);
   await run(`setChoice(c => { pieceChoice(c, ${JSON.stringify(p)}).place = "pad"; }), placementChanged(${JSON.stringify(p)}, true)`); await idle(); if (await has("[data-act=remove-originals]")) { await press("[data-act=remove-originals]"); await press("[data-act=remove-originals]"); assert.equal(await run("state.sources.size"), 0); }
   await run(`setChoice(c => { pieceChoice(c, ${JSON.stringify(p)}).place = "fill"; }), placementChanged(${JSON.stringify(p)}, true)`); await idle(); assert.ok(await run(`state.sources.has(${JSON.stringify(p)})`), `not read back from the texture: ${await said()}`);
 });

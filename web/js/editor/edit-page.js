@@ -103,7 +103,7 @@ function secNavItem(id) {
   const status = sectionStatus(id), changed = id !== "theme" && !UNCHANGED.has(status);
   return `<a class="nav-item${sel ? " sel" : ""}${changed ? " on" : ""}" href="${sectionHref(id)}" data-section="${id}"${sel ? ` aria-current="page"` : ""}>
       <span class="nav-thumb">${sectionThumb(id) || partIcon(id)}</span>
-      <span class="nav-text"><span class="nav-name">${esc(sectionName(id))}</span><span class="nav-status">${esc(status)}</span></span>
+      <span class="nav-text"><span class="nav-name">${esc(sectionName(id))}</span>${changed || id === "theme" ? `<span class="nav-status">${esc(status)}</span>` : ""}</span>
     </a>`;
 }
 function secNavHtml() {

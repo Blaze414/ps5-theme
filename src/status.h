@@ -44,6 +44,8 @@ void status_apply_ends(const char *theme, int ok);
 void status_adopted(const char *theme);               /* a previous copy's overlays carried on with */
 void set_progress(int pct, const char *fmt, ...) __attribute__((format(printf, 2, 3)));   /* pct -1: idle */
 void set_result(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void result_tip(size_t len);                          /* the result's last `len` bytes say what to do to see all of it */
+void result_rested(void);                             /* a rest is over: that is done, and no longer said */
 void say_apply_note(void);                            /* the notes asked for with this apply, on the console */
 
 #endif

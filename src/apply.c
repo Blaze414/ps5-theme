@@ -53,10 +53,12 @@
 #include "theme.h"
 
 #define STAGE_SIZE_LIMIT (512ull * 1024 * 1024)
+#define NO_ROOM "the console's storage is nearly full. Free some space, then apply it again."
 
 /* ---------------- staging ---------------- */
 
 static uint8_t copy_buf[1024 * 1024];  /* owned by the main thread */
+static int no_room;                    /* a copy of this apply didn't fit on the console's storage (main thread) */
 
 /* Progress of a long step (keeping the stock mirrors, checking the theme's files, copying the stage folders where hard
    links aren't available), reported every few MB of all of it, so that a folder counts for what it holds. `passes`:
@@ -114,7 +116,10 @@ copy_file(const char *src, const char *dst, uint64_t *budget, const fs_id_t *pas
     log_err("stage size limit reached at %s", src);
     return -1;
   }
-  if(fs_room_for((uint64_t)st.st_size)) return -1;   /* logged */
+  if(fs_room_for((uint64_t)st.st_size)) {   /* logged */
+    no_room = 1;
+    return -1;
+  }
   *budget -= st.st_size;
 
   /* Always a new file: dst may be a copied symlink, or a link to a stock
@@ -145,7 +150,11 @@ copy_file(const char *src, const char *dst, uint64_t *budget, const fs_id_t *pas
     while(off < n) {
       ssize_t w = write(out, copy_buf + off, n - off);
       if(w < 0 && errno == EINTR) continue;
-      if(w <= 0) { ret = -1; break; }
+      if(w <= 0) {
+        if(w < 0 && errno == ENOSPC) no_room = 1;
+        ret = -1;
+        break;
+      }
       off += w;
     }
     if(ret) break;
@@ -585,14 +594,6 @@ revert_mounts(const char *keep, const char *const *covers, int ncovers, int *def
 /* Installed games' and apps' folders (/user/appmeta/<title>,
    /user/app/<title>/sce_sys, CATALOG_DIR/appmeta/<title> and
    CATALOG_DIR/conceptmeta/<concept>). */
-
-#define ICONS_HINT "To see the new game and app pictures, on the home screen, in the Game Library and as backgrounds, " \
-                   "put the console in rest mode and wake it."
-#define MUSIC_HINT "To hear the new home music, highlight a game or app that plays its own music, let it play, " \
-                   "then go back to the home screen."
-#define FONTS_HINT "To see the new font, put the console in rest mode and wake it. If the text looks wrong, " \
-                   "choose No theme in the manager."
-#define ARTWORK_HINT "To see the new Appearance artwork, put the console in rest mode and wake it."
 
 /* Where such a folder is overlaid: only in ShellUI's own views (`view`
    on `on`), the one place it reads games' and apps' pictures and its fonts
@@ -1725,7 +1726,7 @@ apply_theme(const char *name) {
   static prev_stage_t prev[MAX_PREV];
   int nprev = load_prev_stages(prev, MAX_PREV);   /* before the record is cleared */
   forget_live(1);   /* the previous theme's overlays are replaced below */
-  stages_reused = 0;
+  stages_reused = no_room = 0;
   if(!theme_name_valid(name)) {
     revert_keep_spares(prev, nprev);
     set_result("Invalid theme name.");
@@ -2000,8 +2001,10 @@ apply_theme(const char *name) {
     snprintf(music, sizeof(music), " The music is not converted to home music yet: open the theme in the editor.");
   }
   if(!mounted && !held) {
-    set_result("%s was not applied: none of its files passed the checks. The log in Settings says why.%s%s", title, music, games);
-    toast("Theme not applied", "%s: none of its files passed the checks. The log in the manager's Settings says why.", title);
+    set_result("%s was not applied: %s%s%s", title,
+               no_room ? NO_ROOM : "none of its files passed the checks. The log in Settings says why.", music, games);
+    toast("Theme not applied", "%s: %s", title,
+          no_room ? NO_ROOM : "none of its files passed the checks. The log in the manager's Settings says why.");
     return -1;
   }
   /* What to do to see the changes the home screen only picks up later:
@@ -2031,52 +2034,45 @@ apply_theme(const char *name) {
     snprintf(games + strlen(games), sizeof(games) - strlen(games), " Its font waits until the home screen's process is found.");
     font_hint = 0;
   }
-  if(icons) {
-    snprintf(hints + strlen(hints), sizeof(hints) - strlen(hints), " %s", ICONS_HINT);
-  }
-  if(font_hint) {
-    snprintf(hints + strlen(hints), sizeof(hints) - strlen(hints), " %s", FONTS_HINT);
-  }
-  if(artwork) {
-    snprintf(hints + strlen(hints), sizeof(hints) - strlen(hints), " %s", ARTWORK_HINT);
+  /* What to do to see all of it: the last of the result (gone once a rest is over), and the notification's own line */
+  char next[400] = "", said[256];
+  const char *see[3];
+  int nsee = 0;
+  if(icons) see[nsee++] = "game and app icons";
+  if(font_hint) see[nsee++] = "font";
+  if(artwork) see[nsee++] = "Appearance artwork";
+  if(nsee) {
+    snprintf(next, sizeof(next), "Put the console in rest mode to see its new %s%s%s%s%s.", see[0],
+             nsee == 3 ? ", " : nsee == 2 ? " and " : "", nsee > 1 ? see[1] : "", nsee == 3 ? " and " : "", nsee == 3 ? see[2] : "");
   }
   if(home_music) {
-    snprintf(hints + strlen(hints), sizeof(hints) - strlen(hints), " %s", MUSIC_HINT);
+    snprintf(next + strlen(next), sizeof(next) - strlen(next), "%sIts music plays after a game's or app's own music has.", *next ? "\n" : "");
   }
+  if(*next) snprintf(hints + strlen(hints), sizeof(hints) - strlen(hints), " %s", next);
+  for(char *c = hints; *c; c++) if(*c == '\n') *c = ' ';   /* (two lines on the console's notification only) */
   if(failed || skipped) {
     char folders[96] = "";
     if(failed) snprintf(folders, sizeof(folders), " %d of its %d folders could not be used.", failed, count);
-    set_result("%s applied partly: %d %s checked, %d skipped.%s%s%s The log in Settings says why.%s",
-               title, verified, verified == 1 ? "file" : "files", skipped, folders, music, games, hints);
+    set_result("%s applied partly: %d %s checked, %d skipped.%s%s%s %s%s",
+               title, verified, verified == 1 ? "file" : "files", skipped, folders, music, games,
+               no_room ? "It didn't all fit: " NO_ROOM : "The log in Settings says why.", hints);
   } else {
     set_result("%s applied: %d %s checked on the console.%s%s%s", title, verified, verified == 1 ? "file" : "files",
                music, games, hints);
   }
+  result_tip(*next ? strlen(next) + 1 : 0);
+  const char *partly = no_room ? "It didn't all fit: " NO_ROOM : "The log in the manager's Settings says why.";
   if(status_apply_quiet()) {   /* applied again by itself: what for, and rest mode, said once */
-    if(failed || skipped) toast("Theme applied partly", "%s: %d skipped. The log in the manager's Settings says why.", title, skipped + failed);
+    if(failed || skipped) toast("Theme applied partly", "%s: %d skipped. %s", title, skipped + failed, partly);
     say_apply_note();
     return 0;
   }
   /* One notification, not one per thing to do: what was applied on its first line, what to do to see all of it on
    its own line under it (unless that is turned off in the manager's Settings). */
-  char next[400] = "", said[256];
-  if(pref_on("tips")) {
-    const char *see[3];
-    int nsee = 0;
-    if(icons) see[nsee++] = "game and app icons";
-    if(font_hint) see[nsee++] = "font";
-    if(artwork) see[nsee++] = "Appearance artwork";
-    if(nsee) {
-      snprintf(next, sizeof(next), "Put the console in rest mode to see its new %s%s%s%s%s.", see[0],
-               nsee == 3 ? ", " : nsee == 2 ? " and " : "", nsee > 1 ? see[1] : "", nsee == 3 ? " and " : "", nsee == 3 ? see[2] : "");
-    }
-    if(home_music) {
-      snprintf(next + strlen(next), sizeof(next) - strlen(next), "%sIts music plays after a game's or app's own music has.", *next ? "\n" : "");
-    }
-  }
+  if(!pref_on("tips")) *next = 0;
   if(failed || skipped) {
     snprintf(said, sizeof(said), "Theme applied partly: %s", title);
-    toast(said, "%d skipped. The log in the manager's Settings says why.%s%s", skipped + failed, *next ? "\n" : "", next);
+    toast(said, "%d skipped. %s%s%s", skipped + failed, partly, *next ? "\n" : "", next);
   } else {
     snprintf(said, sizeof(said), "Theme applied: %s", title);
     toast(said, "%s", next);

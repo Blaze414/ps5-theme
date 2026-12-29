@@ -174,7 +174,7 @@ The console plays a short sound as it wakes from rest mode
 has been heard on a PS5 with 13.42: the plugin keeps running through rest
 mode, and the console reads the sound as it wakes.
 
-1. In the theme's editor, open **Sounds** and press **Attach** on
+1. In the theme's editor, open **Sounds** and press **Change** on
    `sfx_warmboot.at9` ("Waking from rest mode", under **Other sounds**).
 2. Choose a short sound. It can be up to about twice as long as the
    console's (on 13.42, about 10 seconds); a longer one is cut, fading out.

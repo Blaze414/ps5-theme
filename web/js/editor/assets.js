@@ -59,7 +59,7 @@ function originalsField() {
   const kept = n ? `${plural(n, "original")} kept, ${fmtSize(state.originalsBytes)}. <button class="btn sm ghost" data-act="remove-originals" type="button">Remove them</button>` : "";
   return `<label class="note">
       <input type="checkbox" id="keep-originals"${state.keepOriginals ? " checked" : ""}> Keep original pictures${help("With the original picture kept, the fit or placement of what you attached can be changed later without attaching it again. It takes space on the console: about the size of the picture, for each file it went to (it is sent once). Never applied to the console.")}</label>
-    <span class="note">${state.keepOriginals ? "" : "New pictures are not kept: options apply when you attach one. "}${kept}</span>`;
+    <span class="note">${state.keepOriginals ? "" : "New pictures are not kept: options apply when you choose one. "}${kept}</span>`;
 }
 
 /* The picture a see-through texture was made from is kept in the theme, so changing its placement makes the
@@ -111,7 +111,7 @@ async function refitPictures() {
       const targets = here.filter(a => state.sources.has(a.path));
       const left = here.length - targets.length;
       const leftNote = left ? ` ${plural(left, "picture")} ${left === 1 ? "has" : "have"} no original kept and ${left === 1 ? "stays" : "stay"} as ${left === 1 ? "it is" : "they are"}.` : "";
-      if (!targets.length) { if (left) toast(`The new fit applies to pictures attached from now on.${leftNote}`, "", 7000); break; }
+      if (!targets.length) { if (left) toast(`The new fit applies to pictures chosen from now on.${leftNote}`, "", 7000); break; }
       const p = progressToast(`Fitting ${plural(targets.length, "picture")} again…`);
       let ok = 0;
       const errors = [];

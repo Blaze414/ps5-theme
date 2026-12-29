@@ -15,12 +15,12 @@ const SET_ICON = {
   about: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9.2"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r="1.1" fill="currentColor" stroke="none"/></svg>',
 };
 const SETTINGS = [
-  ["notifications", "Notifications", "What the console says, and when"],
-  ["devices", "Devices", "Who can open this manager"],
-  ["signing", "Signature", "Your name on the themes you export"],
-  ["storage", "Storage", "What the plugin keeps on the console"],
-  ["log", "Log", "Recent activity"],
-  ["about", "About", "Version, firmware and address"],
+  ["notifications", "Notifications"],
+  ["devices", "Devices"],
+  ["signing", "Signature"],
+  ["storage", "Storage"],
+  ["log", "Log"],
+  ["about", "About"],
 ];
 const NOTICES = [
   ["starts", "When PS5 Themes starts, stops or updates", "\u201cPS5 Themes is ready\u201d, with the address to open on a phone or computer."],
@@ -34,8 +34,8 @@ async function renderSettings() {
   view.innerHTML = `
     <div class="settings${part ? " has-part" : ""}">
       <div class="settings-side"><h1>Settings</h1>
-        <nav class="settings-list" aria-label="Settings">${SETTINGS.map(([id, label, what]) => `
-          <a href="#/settings/${id}"${id === shown ? ' aria-current="page"' : ""}>${SET_ICON[id]}<span><b>${label}</b><small>${what}</small></span></a>`).join("")}
+        <nav class="settings-list" aria-label="Settings">${SETTINGS.map(([id, label]) => `
+          <a href="#/settings/${id}"${id === shown ? ' aria-current="page"' : ""}>${SET_ICON[id]}<span><b>${label}</b></span></a>`).join("")}
         </nav></div>
       <section class="settings-pane" aria-labelledby="pane-title">
         <a class="back" href="#/settings">Settings</a>
@@ -60,7 +60,6 @@ async function renderSettings() {
       <div class="activity"><div id="crashes"></div><pre class="log" id="log">Loading…</pre></div>`;
     await loadLog();
   } else {
-    if (!state.access) state.access = await api("GET", "/api/access").catch(() => null);
     const prefs = await api("GET", "/api/settings").catch(() => null);
     if (body.isConnected) renderAbout(body, prefs);
   }
@@ -172,18 +171,15 @@ async function storageClean(btn) {
   if (body) await loadStorage(body);
 }
 
-/* What a report about the console needs: the plugin's version, the firmware, where the manager is, the room left. */
+/* What a report about the console needs: the plugin's version, the firmware, where the manager is. */
 function renderAbout(body, prefs) {
-  const s = state.status, a = state.access;
+  const s = state.status;
   const rows = [
     ["PS5 Themes", s.version],
     ["Console firmware", s.fw],
     ["Manager", s.ip ? `http://${s.ip}:8095` : "On this console only"],
-    ["Room left for themes", typeof s.room === "number" ? sizeOf(s.room) : "Unknown", "The plugin always keeps 1 GB of the console's storage free"],
-    ["Applied theme", s.applied ? (themeById(s.applied) || { name: s.applied }).name : "No theme"],
-    ["Who can open the manager", a ? (ACCESS_MODES.find(m => m[0] === a.mode) || [0, a.mode])[1] : "…"],
   ];
-  body.innerHTML = `<dl class="facts">${rows.map(([k, v, small]) => `<div><dt>${esc(k)}${small ? `<small>${esc(small)}</small>` : ""}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` + (prefs ? `<div class="choices" style="margin-top:20px">
+  body.innerHTML = `<dl class="facts">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` + (prefs ? `<div class="choices" style="margin-top:20px">
     <button type="button" class="choice" role="switch" aria-checked="${!!prefs.updates}" data-act="pref" data-v="updates">
       <span><b>Check for updates automatically</b><small>Asks GitHub when the Themes App opens, at most once a day. Also covers the app's first install.</small></span><i class="switch"></i></button></div>` : "");
 }

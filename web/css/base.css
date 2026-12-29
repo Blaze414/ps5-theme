@@ -17,7 +17,7 @@
   --ease: cubic-bezier(.2, .8, .2, 1);
   color-scheme: dark;
 }
-@media (min-width: 100rem) { html { font-size: 18px; } }
+@media (min-width: 100rem) { html { font-size: 1.125rem; } }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
@@ -46,7 +46,7 @@ input, textarea, [contenteditable] { caret-color: auto; }
 
 .wrap { max-width: 1520px; margin: 0 auto; padding: 0 16px; }
 @media (min-width: 45rem) { .wrap { padding: 0 40px; } }
-main.wrap { padding-top: 28px; padding-bottom: 96px; }
+main.wrap { padding-top: 8px; padding-bottom: 96px; }
 
 /* Top bar */
 header {

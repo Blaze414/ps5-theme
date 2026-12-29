@@ -82,7 +82,7 @@ async function optionsShow() {
     if (state.editId !== id) return;
     const note = $("#fit-sample");
     if (note) note.textContent = img ? `Shown on your picture for ${mixElementOf(MIX_PARTS.find(p => p.id === mixPartOf(path)) || {}, path)[1] || baseName(path)}.`
-      : "Shown on a sample picture until you attach one of yours.";
+      : "Shown on a sample picture until you choose one of yours.";
     const pic = img || sampleImage(), iw = img ? img.naturalWidth : pic.width, ih = img ? img.naturalHeight : pic.height;
     for (const c of fits) {
       const cw = c.width, ch = Math.max(24, Math.round(cw * size.h / size.w));
@@ -129,13 +129,13 @@ function stepsHtml(id) {
 
 /* When a part's change shows on the console, where it isn't as soon as the theme is applied. */
 const SHOWS_WHEN = {
-  fonts: ["After rest mode", "The home screen reads its fonts as it starts: apply, then put the console in rest mode and wake it."],
-  appearance: ["After rest mode", "Shows once that look is chosen in Settings > System > Appearance > Appearance and Sound, after rest mode."],
-  interface: ["After rest mode", "The interface reads these pictures as it starts: apply, then put the console in rest mode and wake it."],
-  "control-center": ["After rest mode", "The interface reads these pictures as it starts: apply, then put the console in rest mode and wake it."],
-  tiles: ["After rest mode", "New tile icons show after rest mode: apply, then put the console in rest mode and wake it."],
-  titles: ["After rest mode", "New game and app pictures show after rest mode: apply, then put the console in rest mode and wake it."],
-  music: ["After a game's music", "The home screen starts its music again only after another app's music has played: highlight a game with music, let it play, then go back."],
+  fonts: ["Shows after rest mode.", "The home screen reads its fonts as it starts: apply, then put the console in rest mode and wake it. If the text then looks wrong, choose No theme in the library."],
+  appearance: ["Shows after rest mode.", "Shows once that look is chosen in Settings > System > Appearance > Appearance and Sound, after rest mode."],
+  interface: ["Shows after rest mode.", "The interface reads these pictures as it starts: apply, then put the console in rest mode and wake it."],
+  "control-center": ["Shows after rest mode.", "The interface reads these pictures as it starts: apply, then put the console in rest mode and wake it."],
+  tiles: ["Shows after rest mode.", "New tile icons show after rest mode: apply, then put the console in rest mode and wake it."],
+  titles: ["Shows after rest mode.", "New game and app pictures show after rest mode: apply, then put the console in rest mode and wake it."],
+  music: ["Plays after a game's own music has.", "The home screen starts its music again only after another app's music has played: highlight a game with music, let it play, then go back."],
 };
 
 /* For a theme with nothing in it yet: the three steps from an empty theme to seeing it on the console. */
@@ -175,16 +175,13 @@ function renderAspect(asp) {
   const el = $(`#aspect-${asp.id}`);
   if (!el) { syncNav(asp.id); return; }
   const replaced = aspectReplaced(asp);
-  const status = sectionStatus(asp.id);
   const confirming = state.confirming === asp.id;
   const canReset = asp.mode !== "music" && replaced > 0;
   /* the Control Center's place (a controller's or keyboard's) stays on the picked icon through a redraw */
   const held = asp.mode === "cc" && el.contains(document.activeElement);
   el.innerHTML = `
     <div class="aspect-head">
-      <div class="text"><h2>${esc(asp.title)}</h2><div class="sub">${esc(asp.sub)}</div></div>
-      ${SHOWS_WHEN[asp.id] ? `<span class="tag" title="${esc(SHOWS_WHEN[asp.id][1])}">${esc(SHOWS_WHEN[asp.id][0])}</span>` : ""}
-      <span class="tag${UNCHANGED.has(status) ? "" : " on"}">${esc(status)}</span>
+      <div class="text"><h2>${esc(asp.title)}</h2><div class="sub">${esc(asp.sub)}${SHOWS_WHEN[asp.id] ? ` ${esc(SHOWS_WHEN[asp.id][0])}${help(SHOWS_WHEN[asp.id][1])}` : ""}</div></div>
       ${confirming ? `<div class="confirm">Put back the console's own ${esc(asp.title.toLowerCase())}? ${plural(replaced, "file")} will be removed from this theme.
         <button class="btn sm danger armed" data-act="confirm-off" data-aspect="${asp.id}">Reset</button>
         <button class="btn sm ghost" data-act="cancel-off" data-aspect="${asp.id}">Keep</button></div>`
@@ -295,7 +292,7 @@ function rowsGrouped(asp, list, filter, render) {
     const key = `${asp.id}:${x.key}`;
     const open = key in opened ? opened[key] : i === 0 || rep > 0 || (asp.id === "appearance" && x.key === apView.look);
     return `<details class="fold" data-fold="${esc(key)}"${open ? " open" : ""}>
-      <summary><span class="fold-title">${esc(x.title)}</span><span class="fold-count">${plural(x.items.length, asp.id === "fonts" ? "font" : "piece")}${rep ? ` · ${rep} replaced` : ""}</span></summary>
+      <summary><span class="fold-title">${esc(x.title)}</span><span class="fold-count">${rep ? `${rep} of ` : ""}${plural(x.items.length, asp.id === "fonts" ? "font" : "piece")}${rep ? " changed" : ""}</span></summary>
       <div class="rows">${x.items.map(render).join("")}</div></details>`;
   }).join("")}</div>`;
 }
@@ -340,7 +337,7 @@ function aspectBody(asp) {
         return `<div class="row-item${rep ? " replaced" : ""}">
           <div class="info" style="display:flex;gap:14px;align-items:center;min-width:0">
             <button class="switch" role="switch" aria-checked="${on}" aria-label="${esc(areaLabel(name))}" data-act="toggle-area" data-area="${esc(name)}"></button>
-            <div style="min-width:0"><div class="file">${esc(areaLabel(name))}${rep ? ` <span class="tag on">Replaced</span>` : ""}</div>
+            <div style="min-width:0"><div class="file">${esc(areaLabel(name))}${rep ? CHANGED : ""}</div>
               ${list.length > 1 ? `<div class="dir">${plural(list.length, "file")}</div>` : ""}</div>
           </div>
           <div class="strip">${list.slice(0, 4).map(thumbFor).join("")}</div>
@@ -360,14 +357,12 @@ function aspectBody(asp) {
   if (!groups.length) return `${search}<p class="note">Nothing matches.</p>${moving}`;
 
   if (asp.mode === "tiles") {
-    return `${search}<p class="note">Select one to replace it, or drop a picture on it.</p>
+    return `${search}<p class="note">Select one to change it, or drop a picture on it.</p>
       <div class="tiles">${shown.map(g => {
         const rep = g.assets.filter(a => state.files.has(a.path)).length;
         return `<button class="tile${rep ? " replaced" : ""}" data-group="${esc(g.key)}" data-aspect="${asp.id}" title="${esc(g.key)}">
-          ${rep ? `<span class="tag on">Replaced</span>` : ""}
           ${thumbFor(g.assets.find(a => state.files.has(a.path)) || g.assets[0])}
-          <div class="file">${esc(g.name)}</div>
-          <div class="meta">${g.assets.length > 1 ? plural(g.assets.length, "size") : fmtSize(g.assets[0].size)}</div>
+          <div class="file">${esc(g.name)}${rep ? CHANGED : ""}</div>
         </button>`;
       }).join("")}</div>${more}
 `;
@@ -390,10 +385,11 @@ function aspectBody(asp) {
       const play = asp.id === "sounds" && ext(a0.path) === "wav"
         ? `<button class="btn sm ghost" data-act="wav-play" data-src="${esc(rep ? `/api/theme/file?${q({ id: state.editId, path: a0.path })}&v=${stamp}` : `/api/asset?${q({ path: a0.path })}`)}">Play</button>` : "";
       const title = isFont ? fontName(a0.path) : isAppearance ? appearanceName(a0.path) : isSound ? soundName(a0.path) : isAnim ? animName(a0.path) : g.name;
-      const file = baseName(a0.path) === title ? "" : `${baseName(a0.path)} · `;   // a file known only by its name isn't named twice
-      return `<div class="row-item${rep ? " replaced" : ""}" data-drop-group="${esc(g.key)}" data-aspect="${asp.id}">
-        <div class="info"><div class="file">${esc(title)}${isFont && FONT_HOME.test(baseName(a0.path)) ? ` <span class="tag">Home screen</span>` : ""}${rep ? ` <span class="tag on">Replaced</span>` : ""}</div>
-          <div class="dir">${isFont || isAppearance || isSound || isAnim ? `${esc(file)}${fmtSize(a0.size)}` : esc(g.dir)}${g.assets.length > 1 ? ` · ${plural(g.assets.length, "variant")}` : ""}</div>${isFont && rep ? fontSample(a0.path) : ""}${
+      /* a piece known only by its file's name: where it is, without the folders every one of them has */
+      const where = isFont || isAppearance || isSound || isAnim ? "" : g.dir.replace(/^\/system(_ex)?\/(rnps\/apps\/)?/, "").replace(/assets\/node_modules\/.*?\/src\//, "");
+      return `<div class="row-item${rep ? " replaced" : ""}" data-drop-group="${esc(g.key)}" data-aspect="${asp.id}" title="${esc(a0.path)}">
+        <div class="info"><div class="file">${esc(title)}${isFont && FONT_HOME.test(baseName(a0.path)) ? ` <span class="tag">Home screen</span>` : ""}${rep ? CHANGED : ""}</div>
+          ${where ? `<div class="dir">${esc(where)}</div>` : ""}${isFont && rep ? fontSample(a0.path) : ""}${
           isAppearance && textureAnchor(a0.path).band ? `<label class="note check"><input type="checkbox" data-keep="${esc(a0.path)}"${keepClearFor(a0.path) ? " checked" : ""}> Keep the clock and icons clear${help("The clock and the search and settings icons are drawn over the top of this piece: a white or solid picture there hides them. On, the top 26% is left empty and the picture goes below it.")}</label>` : ""}</div>
         <div class="acts">${play}${isAppearance ? (() => {
           const pl = placementFor(a0.path);
@@ -411,10 +407,10 @@ function aspectBody(asp) {
             <input type="number" min="0" max="40" step="1" value="${pl.pad}" data-pad="${esc(a0.path)}" style="width:64px" aria-label="Padding in percent"> %</label>` : ""}${
             rep && !state.sources.has(a0.path) ? (state.keepOriginals
               ? `<span class="note" title="This picture was attached before the original was kept in the theme. Changing an option makes the texture again from the picture inside it; attach the original once more to get back anything the earlier placement cropped away.">options use the texture's own picture</span>`
-              : `<span class="note" title="This theme does not keep original pictures: options apply when you attach a picture.">options apply when you attach</span>`) : ""}${
+              : `<span class="note" title="This theme does not keep original pictures: options apply when you choose a picture.">options apply to your next picture</span>`) : ""}${
 ""}`;
         })() : ""}
-          <button class="btn sm" data-act="attach-group" data-group="${esc(g.key)}" data-aspect="${asp.id}">${rep ? "Replace" : "Attach"}</button>
+          <button class="btn sm" data-act="attach-group" data-group="${esc(g.key)}" data-aspect="${asp.id}">Change</button>
           ${rep ? `<button class="btn sm ghost danger" data-act="reset-group" data-group="${esc(g.key)}" data-aspect="${asp.id}">Reset</button>` : ""}
         </div>${isAppearance && rep && state.sources.has(a0.path) ? placeOptionsHtml(a0.path) : ""}</div>`;
     })}${more}${asp.id === "appearance" ? `<div id="appearance-colors">${colorsBox()}</div>` : ""}${soundsFirst ? "" : uiBox}${moving}`;
@@ -437,7 +433,7 @@ function musicBody() {
   const status = !converted ? "Added with an earlier version. Convert it to make it the home music."
     : "Checking the home music file…";
   if (converted) checkHomeMusic(t.id);
-  return `<div class="row-item replaced">
+  return `<div class="row-item">
       <div class="info"><div class="file">Home music${t.music ? ` · ${esc(partLabel(t))}` : ""}</div>
         <div class="dir" id="home-music-status">${esc(status)}</div>
         ${t.music ? `<audio controls preload="none" src="/api/theme/music?${q({ id: t.id })}&v=${stamp}"></audio>` : ""}</div>

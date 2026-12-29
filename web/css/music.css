@@ -35,7 +35,6 @@
 
 .trim-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.375rem), 1fr)); }
 /* Home music playlist: the songs in order, and how much of the console's length they use. */
-.pl-songs .row-item .file { white-space: normal; }
 .pl-songs .row-item .acts .btn.ghost { min-width: 36px; }
 .pl-foot { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .pl-meter { flex: 1; min-width: 220px; display: grid; gap: 6px; font-size: .8125rem; color: var(--muted); }

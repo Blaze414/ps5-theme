@@ -1,19 +1,20 @@
 /* Library tiles, all as tall as the tallest */
 .grid { display: grid; gap: 20px; grid-auto-rows: 1fr; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); }
 .card {
-  background: var(--surface); border-radius: var(--radius-lg); overflow: hidden;
+  background: var(--surface); border-radius: var(--radius-lg);
   display: flex; flex-direction: column;
   transition: transform .2s var(--ease), box-shadow .2s, background .2s;
 }
 /* On a phone the picture is a hint, not the screen. */
 @media (max-width: 44.9375rem) { .card .preview { aspect-ratio: auto; height: 96px; } }
 .card:hover { background: var(--surface-hover); }
-.card:focus-within { transform: scale(1.02); box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 18px 40px rgba(0, 0, 0, .45); }
+.card:focus-within { position: relative; z-index: 2; transform: scale(1.02); box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 18px 40px rgba(0, 0, 0, .45); }
 .card.current { box-shadow: 0 0 0 2px var(--blue); }
 .card.current:focus-within { box-shadow: 0 0 0 2px #fff, 0 18px 40px rgba(0, 0, 0, .45); }
 .preview {
   aspect-ratio: 16 / 9; display: flex; gap: 10px; align-items: center; justify-content: center; padding: 18px;
   background: linear-gradient(160deg, rgba(31, 124, 240, .16), rgba(255, 255, 255, .02));
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0; overflow: hidden;
 }
 .card-open { display: block; text-decoration: none; color: inherit; }
 .preview.shot { padding: 0; background: #000; }
@@ -24,12 +25,15 @@
 .card .body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .card .title { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .card .name { font-weight: 500; font-size: 1.125rem; overflow-wrap: anywhere; }
-.card .meta { color: var(--muted); font-size: .875rem; }
-.card .meta:empty::before { content: "\00a0"; }   /* an empty theme's buttons line up with the others' */
-.card .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.card .actions.secondary { margin-top: 0; }
-.card .actions.secondary .btn { padding: 0 10px; }
-.card .actions .danger { margin-left: auto; }
+.card .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+/* What a card is asked for less often, over the card so that opening it moves nothing; above it, as the last row has
+   no room under it. */
+.more { position: relative; margin-left: auto; }
+.more > summary { list-style: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more-list { position: absolute; z-index: 5; right: 0; bottom: calc(100% + 8px); display: grid; gap: 4px; min-width: min(12rem, 100vw - 72px); padding: 8px;
+  border-radius: var(--radius); background: rgb(28, 34, 48); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+.more-list .btn { justify-content: flex-start; }
 
 .empty { border-radius: var(--radius-lg); background: var(--surface); padding: 56px 24px; text-align: center; display: grid; gap: 14px; justify-items: center; }
 .empty h2 { font-size: 1.375rem; font-weight: 400; }
@@ -44,7 +48,7 @@ form.create { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); m
 .panel.new-theme > *, .new-theme .field, .mix-rows, .mix-row, .mix-elem { min-width: 0; }   /* (a row of pictures scrolls; the page never does) */
 @media (max-width: 37.4375rem) {
   .panel.new-theme { padding: 18px; }
-  .starts .opt { grid-template-columns: 6.5rem minmax(0, 1fr); column-gap: 12px; align-items: center; justify-items: stretch; }
+  .starts .opt { grid-template-columns: min(6.5rem, 33%) minmax(0, 1fr); column-gap: 12px; align-items: center; justify-items: stretch; }
   .starts .opt .start-art { grid-row: span 2; margin: 0; }
   .starts .opt b { align-self: end; }
   .starts .opt small { align-self: start; }

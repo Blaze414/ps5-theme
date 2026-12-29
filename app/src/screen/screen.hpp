@@ -38,7 +38,7 @@ namespace screen
 
 using namespace hui;
 
-constexpr const char *kAppVersion = "1.15";
+constexpr const char *kAppVersion = "1.16";
 
 // The app's colours: the console's own (its default look), white on dark with no accent colour.
 const ui::Theme &theme();

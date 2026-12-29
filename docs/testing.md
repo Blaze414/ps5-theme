@@ -525,6 +525,7 @@ After any failure the console was restarted before the next test.
 | 2.24 (a test build, not released) | The same game, about a minute after the next wake, with OnionHEN's Unlock HFR/VRR attributes on | **The console shut down**, this time with a crash report: it points into the code that option adds |
 | 2.24 (a test build, not released) | The option off, the console restarted, the same steps | **Works**, once: the game started 24 s after the wake |
 | 2.25 | The update from 2.24 after a rest, with Yakuza 0 on; Themes App 1.15; the same game, 75 s after the wake, the option still off; the tiles' names | **Works**: took over 20 s after the wake, kept the theme and passed its 2 minutes; the game started; the tiles have their names; the app opens and works |
+| 2.26 | The update from 2.25 after a rest, with Yakuza 0 on; the manager's new look; Themes App 1.16 | **Works**: took over 20 s after the wake, kept the theme and passed its 2 minutes; the manager looks right; the app opens and works. Not tried yet: applying a theme, starting a game |
 
 ## Problems found on the console, and the tests that keep them fixed
 

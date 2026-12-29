@@ -610,7 +610,7 @@ S = {}  # shared state between ordered tests
 
 def t_startup():
     s = status()
-    assert s["fw"] == "13.42" and s["version"] == "2.25" and s["themes"] == [], s
+    assert s["fw"] == "13.42" and s["version"] == "2.26" and s["themes"] == [], s
     listing = open(f"{BASE}/dump/assets-v2-13.42.txt").read()
     assert f"{VSH}/bg_hub_default.dds.zst" in listing
     assert f"{HOME}/bg.png" in listing and "/mnt/rnps/apps/NPXS40099/a.png" in listing
@@ -1767,6 +1767,9 @@ def t_running_copy_updates_after_rest():
         except socket.timeout:
             pass
 
+        assert put_file("night", f"{GAME}/icon0.png", png(64, 64, (9, 90, 9)))[0] == 200   # (seen after rest mode)
+        apply_and_wait("night")
+        assert "Put the console in rest mode to see" in status()["result"], status()["result"]
         rest = len(log_text())
         write(flag, b"")
         end = time.time() + 5
@@ -1801,6 +1804,7 @@ def t_running_copy_updates_after_rest():
         conn.close()
         assert got == plain_elf("9.95"), "the loader did not get the whole program"
         wait_covered(box)                       # the new home screen was covered before
+        assert "applied" in status()["result"] and "rest mode" not in status()["result"], status()["result"]   # (done)
         write("/tmp/ps5-theme-rest", got)
         os.chmod("/tmp/ps5-theme-rest", 0o755)
         was, S["plugin"] = S["plugin"], Plugin(binary="/tmp/ps5-theme-rest", env={"PS5THEME_TEST_VERSION": "9.95"})
@@ -1824,6 +1828,9 @@ def t_running_copy_updates_after_rest():
             os.unlink(path)
         clear_sandboxes()
         wait_applied("night")
+        if not EMULATED:
+            assert call("DELETE", "/api/theme/file", {"id": "night", "path": f"{GAME}/icon0.png"})[0] == 200
+            apply_and_wait("night")
 
 
 def t_update_hands_over():
@@ -5721,7 +5728,7 @@ def t_title_pictures():
             assert "Its game and app pictures wait until the home screen's process is found." in result, result
         else:
             assert crc_file(f"{shell}/user/appmeta/PPSA01234/icon0.dds") == zlib.crc32(my_tex)
-            assert "put the console in rest mode and wake it" in result, result
+            assert "Put the console in rest mode to see its new game and app icons." in result, result
             notes = open("/tmp/notifications.txt").read()
             assert re.search(r"^Theme applied: .+: Put the console in rest mode to see its new game and app icons", notes, re.M), notes[-600:]
         in_shell = [l for l in recorded_mounts() if l.startswith(shell + "/user")]
@@ -5850,7 +5857,7 @@ def t_fonts():
         if EMULATED:      # no ShellUI here: its process is never found
             assert "Its font waits until the home screen's process is found." in result, result
         else:
-            assert "put the console in rest mode and wake it" in result, result
+            assert "Put the console in rest mode to see its new font." in result, result
             assert "Put the console in rest mode to see its new font." in open("/tmp/notifications.txt").read()
             for view in views:
                 assert crc_file(f"{view}/SST-Roman.otf") == zlib.crc32(good), view
@@ -6530,7 +6537,7 @@ def t_appearance_textures():
         apply_and_wait("appear")
         assert open(top, "rb").read() == stored and open(bottom, "rb").read() == stored_bottom
         result = call("GET", "/api/status")[1]["result"]       # the artwork is read as the interface starts
-        assert "put the console in rest mode and wake it" in result and "Appearance artwork" in result, result
+        assert "Put the console in rest mode to see its new Appearance artwork." in result, result
         assert "Put the console in rest mode to see its new Appearance artwork." in open("/tmp/notifications.txt").read()
         for p, c in keep.items():                      # the rest of the folder is the console's
             assert crc_file(p) == c, p
@@ -7630,8 +7637,8 @@ def t_home_music_at9():
     s = wait_applied("tune9")
     assert "1 file checked" in s["result"] and "not converted to home music" not in s["result"], s["result"]
     # How to hear it: the home screen starts its music again after another app's.
-    hint = "To hear the new home music, highlight a game or app that plays its own music"
-    assert hint in s["result"] and "Its music plays after a game's or app's own music has." in open("/tmp/notifications.txt").read(), s["result"]
+    hint = "Its music plays after a game's or app's own music has."
+    assert s["result"].endswith(" " + hint) and "Its music plays after a game's or app's own music has." in open("/tmp/notifications.txt").read(), s["result"]
     assert open(path, "rb").read() == music                       # what ShellUI reads now
     # The editor still gets the system version (kept at apply), to match
     # loudness and length against and to validate further uploads with.

@@ -45,7 +45,6 @@ body.gated .gear, body.gated .now { visibility: hidden; }
 .choice:focus-visible small { color: rgba(0, 0, 0, .62); }
 .choice:focus-visible .radio { box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .5); }
 .choice[aria-checked="true"]:focus-visible .radio { box-shadow: none; }
-.settings-pane .row-item .dir { white-space: normal; }
 /* On a phone, the list alone until one is chosen: nothing in it looks chosen before then. */
 @media (max-width: 56.1875rem) { .settings:not(.has-part) .settings-list a[aria-current="page"] { background: none; } }
 /* An on/off setting: a switch at the end of its row. */
@@ -66,7 +65,7 @@ body.gated .gear, body.gated .now { visibility: hidden; }
 .facts dd .btn { margin-left: 12px; }
 /* Facts about the console and the plugin: a name and its value on each row. */
 .facts { display: grid; gap: 6px; margin: 0; }
-.facts > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 16px; border-radius: var(--radius); background: var(--surface); }
-.facts dt { color: var(--muted); }
-.facts dd { margin: 0; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 16px; border-radius: var(--radius); background: var(--surface); }
+.facts dt { flex: 1 1 5rem; color: var(--muted); }   /* (a value that has no room beside it goes under it, whole) */
+.facts dd { margin: 0 0 0 auto; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
 #pair-msg.err { color: var(--danger); }

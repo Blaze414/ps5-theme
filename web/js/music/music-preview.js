@@ -123,7 +123,7 @@ async function checkHomeMusic(id) {
   const el = $("#home-music-status"), fix = $("#home-music-fix"), t = themeById(id);
   if (!el || state.editId !== id) return;
   if (r.ok) {
-    el.textContent = t && t.music ? "Encoded and verified" : "Home music file from an imported theme";
+    el.textContent = t && t.music ? "Ready" : "Home music file from an imported theme";
   } else {
     const m = /^the console cannot play this sound: it (.*?)\. Encode it again/.exec(r.error);
     el.textContent = `The console cannot play this file: ${m ? `it ${m[1]}` : r.error}. ${t && t.music ? "Encode it again." : "Replace it."}`;

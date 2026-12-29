@@ -2,7 +2,7 @@
 #ifndef PS5_THEME_CONFIG_H
 #define PS5_THEME_CONFIG_H
 
-#define PLUGIN_VERSION "2.25"
+#define PLUGIN_VERSION "2.26"
 #define TITLE_ID       "THEM00001"
 #define WEB_PORT       8095
 

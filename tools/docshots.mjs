@@ -255,6 +255,7 @@ try {
                                              ["manager-tiles.png", "yakuza-0", "tiles", 1100], ["manager-control-center.png", "yakuza-0", "control-center", 1300], ["icons.png", "snoopy", "icons", 1000]]) {
       if (!want(file)) continue;
       await go(`#/edit/${theme}/${part}`, partReady(part), `${theme} ${part}`);
+      if (part === "background") await waitFor(`document.querySelector("#pane").textContent.includes("PlayStation Store tile")`, "the tiles' names", 180000).catch(() => console.log("tile names still loading"));
       if (part === "tiles") await waitFor(`!document.querySelector("#pane").textContent.includes("Reading…")`, "the tiles' names", 180000).catch(() => console.log("tile names still loading"));
       if (part === "appearance") await waitFor(`!document.querySelector("#pane").textContent.includes("Drawing…")`, "the look's drawing", 120000);
       if (part === "control-center") await waitFor(`!!document.querySelector("#cc-stage canvas") && !!ccPart.changed`, "the Control Center's drawing");
@@ -305,6 +306,19 @@ try {
         await shoot("home-music-playlist.png", r);
       }
     }
+    for (const [file, theme, open] of [["music-editor.png", "snoopy", `openThemePart("snoopy")`],
+                                       ["playlist-song.png", "yakuza-0", `openSongPart(themeTracks(themeById("yakuza-0")).length - 1)`]]) {
+      if (!want(file)) continue;
+      await go(`#/edit/${theme}/music`, partReady("music"), "Home music");
+      if (file === "playlist-song.png") {   /* the last song repeating, set in the page only (nothing is saved) */
+        await run(`(() => { Object.assign(themeById("yakuza-0"), { musicEndMode: "loop-last", musicLoopStart: 40000, musicLoopEnd: 90000 }); return 1; })()`);
+      }
+      await run(`(async () => { await ${open}; return 1; })()`);
+      await waitFor(`!!state.trim && !!document.querySelector("#wave-canvas")`, "the music editor", 120000);
+      await sleep(1500); await tidy(".savebar{display:none !important} header{position:static !important}");
+      await shoot(file, await boxOf("#pane", 0, 900));
+      await run(`(() => { state.trim = null; renderAspect(aspectById("music")); return 1; })()`);
+    }
     if (want("manager-games.png") || want("icon-style.png")) {
       await go("#/edit/yakuza-0/titles", partReady("titles") + ` && !!document.querySelector(".icon-style")`, "Games and apps");
       /* a shape chosen in the page only (nothing is saved), to show the style's options */
@@ -350,9 +364,10 @@ try {
     }
     if (want("save-bar.png")) {
       await go("#/edit/yakuza-0/theme", partReady("theme"), "Name and picture");
-      await run(`(() => { const b = document.querySelector("#savebar"); b.hidden = false; return 1; })()`);
+      await run(`(() => { themeById(state.editId).unsaved = true; syncEditorHead(); return 1; })()`);
       await tidy();
       await shoot("save-bar.png", await boxOf("#savebar", 0));
+      await run(`(() => { themeById(state.editId).unsaved = false; syncEditorHead(); return 1; })()`);
     }
     if (want("activity.png")) {
       await go("#/settings/log", `!!document.querySelector("#log") && document.querySelector("#log").textContent.length > 200`, "the log");

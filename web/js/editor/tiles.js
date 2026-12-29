@@ -95,10 +95,11 @@ function tilesBody(asp) {
   const rows = groups.map(g => {
     const rep = g.icons.some(a => state.files.has(a.path)), bgRep = g.bg && state.files.has(g.bg.path);
     const inStyle = rep && styledNow.has(g.title);   /* (its icon the style's, set in Games and apps) */
-    const name = state.tileNames && state.tileNames.has(g.title) ? state.tileNames.get(g.title) || "(no name)" : "Reading…";
-    return `<div class="row-item${rep || bgRep ? " replaced" : ""}">
-      <div class="info"><div class="file">${g.n} · ${esc(name)}${inStyle ? ` <span class="tag on">Icon style</span>` : rep ? ` <span class="tag on">Icon changed</span>` : ""}${bgRep ? ` <span class="tag on">Background changed</span>` : ""}</div>
-        <div class="dir">${esc(g.title)}${g.icons.length > 1 ? ` · ${plural(g.icons.length, "copy", "copies")} of its icon` : ""}${g.bg ? " · has its own background" : ""}</div></div>
+    const name = state.tileNames && state.tileNames.has(g.title) ? state.tileNames.get(g.title) || g.title : "Reading…";
+    const what = [inStyle ? "Icon style" : rep ? "Icon" : "", bgRep ? "background" : ""].filter(Boolean).join(" and ");
+    return `<div class="row-item${what ? " replaced" : ""}" title="${esc(g.title)}">
+      <div class="info"><div class="file">${g.n}. ${esc(name)}</div>
+        ${what ? `<div class="dir">${what[0].toUpperCase()}${what.slice(1)} changed</div>` : ""}</div>
       <div class="strip">${thumbFor(g.icons.find(a => state.files.has(a.path)) || g.icons[0])}</div>
       <div class="acts">
         <button class="btn sm" data-act="tile-icon" data-title="${esc(g.title)}">Change icon</button>

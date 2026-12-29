@@ -81,9 +81,9 @@ text (a screenshot taken on the console).*
    - **Keep the clock and icons clear** (corner piece, on by default) leaves
      the top band empty and puts the picture below it. Turn it off only for a
      picture that is dark there.
-4. **Attach the picture:** press **Attach** on the row, or drop the file on
-   it. The page makes the texture, the plugin checks it, and the row shows
-   **Replaced** with a message that it was added and verified.
+4. **Choose the picture:** press **Change** on the row, or drop the file on
+   it. The page makes the texture, the plugin checks it, and the row gets
+   a blue dot, with a message that it was added and verified.
 5. **Check it in the preview.** Above the rows, the part shows the home
    screen or the Control Center of one look (**PlayStation** to
    **PlayStation 4**, a dot marking those the theme changes) with your

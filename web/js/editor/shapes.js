@@ -106,9 +106,9 @@ async function appearanceColorsShow() {
               ${COLOR_EDIT.filter(e => sets[e.key] && (p.id === "color_default" || !e.shared)).map(e => {
                 const set = sets[e.key], name = set.names.find(n => rgbOf(stockOf.get(n)) === set.base) || set.names[0];
                 const now = rgbOf(cur.get(name));
-                return `<div><label for="ce-${e.key}"><b>${esc(e.label)}</b></label>${help(e.help)}${e.hint ? `<br><span class="muted" style="font-size:.85rem">${esc(e.hint)}</span>` : ""}</div>
+                return `<div><label for="ce-${e.key}"><b>${esc(e.label)}</b></label>${help(e.help)}${e.hint ? `<br><span class="muted" style="font-size:.875rem">${esc(e.hint)}</span>` : ""}</div>
                   <input type="color" id="ce-${e.key}" data-color-edit="${e.key}" value="${hex(now)}" style="width:56px;height:34px;padding:0;border:0;background:none">
-                  <span class="muted" style="font-size:.85rem">console: ${hex(set.base)}</span>`;
+                  <span class="muted" style="font-size:.875rem">console: ${hex(set.base)}</span>`;
               }).join("")}</div>
               <div class="toolbar"><button class="btn sm primary" data-act="colors-save" data-path="${esc(path)}" data-palette="${esc(p.id)}">Use these colours</button>
                 <button class="btn sm ghost" data-act="colors-close">Close</button></div></div>`;
@@ -251,7 +251,7 @@ async function rcoLookup() {
       const f = k.pic.files[0], mine = changed.get(k.path).get(`${f.el}\t${f.attr}`), rep = isChanged(k);
       const url = URL.createObjectURL(new Blob([mine || rcoData(k.r, f)], { type: f.kind === "svg" ? "image/svg+xml" : "image/png" }));
       const what = k.pic.kind === "svg" ? "vector icon" : k.pic.kind === "png" ? (() => { const fm = pngFormat(rcoData(k.r, f)); return fm ? `${fm.w}×${fm.h} picture` : "picture"; })() : "picture";
-      return `<div class="row-item${rep ? " replaced" : ""}"><div class="info"><div class="file">${k.n} · ${esc(k.pic.id)}${rep ? ` <span class="tag on">Changed</span>` : ""}</div>
+      return `<div class="row-item${rep ? " replaced" : ""}"><div class="info"><div class="file">${k.n} · ${esc(k.pic.id)}${rep ? CHANGED : ""}</div>
           <div class="dir">${what} · ${esc(baseName(k.path))}</div></div>
         <div class="strip"><div class="thumb"><img alt="" src="${url}"></div></div>
         <div class="acts">${k.pic.kind ? `<button class="btn sm" data-act="rco-pick" data-path="${esc(k.path)}" data-el="${k.pic.el}">${rep ? "Replace" : "Use my picture"}</button>` : ""}

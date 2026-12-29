@@ -26,12 +26,6 @@ function renderLibrary() {
   }
   const cards = s.themes.slice().sort((a, b) => a.name.localeCompare(b.name)).map(t => {
     const on = s.applied === t.id, busy = s.applying === t.id;
-    /* The firmware only when it says something: a theme for this console's needs no label */
-    const meta = [];
-    if (t.fw === "any") meta.push("Any firmware");
-    if (t.files) meta.push(plural(t.files, "file"));
-    if (t.music) meta.push(`music ${fmtTime(t.music)}`);
-    if (t.unsaved) meta.push("unsaved changes");
     const blocked = applyBlocked(t), has = !!(t.files || t.music);
     const keep = on || s.active === t.id;
     return `
@@ -39,17 +33,16 @@ function renderLibrary() {
       <a class="card-open" href="#/edit/${encodeURIComponent(t.id)}" tabindex="-1" aria-hidden="true">${cardPreview(t)}</a>
       <div class="body">
         <div class="title"><span class="name">${esc(t.name)}</span>
-          ${busy ? `<span class="tag">Applying…</span>` : on ? `<span class="tag on">Applied</span>` : t.compatible ? "" : `<span class="tag warn">Other firmware</span>`}</div>
-        <div class="meta">${esc(meta.join(" · "))}</div>
+          ${busy ? `<span class="tag">Applying…</span>` : on ? `<span class="tag on">Applied</span>` : t.unsaved ? `<span class="tag">Unsaved</span>` : t.compatible ? "" : `<span class="tag warn">Other firmware</span>`}</div>
         ${blocked && !on && has ? `<div class="why">${esc(blocked)}</div>` : ""}
         <div class="actions">
-          ${has ? `<button class="btn primary sm" data-act="apply" data-id="${esc(t.id)}" ${blocked ? `disabled title="${esc(blocked)}"` : ""}>${applyLabel(t, on)}</button>` : ""}
-          <a class="btn${has ? "" : " primary"} sm" href="#/edit/${encodeURIComponent(t.id)}">Edit</a>
-        </div>
-        <div class="actions secondary">
+          ${has ? `<button class="btn sm" data-act="apply" data-id="${esc(t.id)}" ${blocked ? `disabled title="${esc(blocked)}"` : ""}>${applyLabel(t, on)}</button>` : ""}
+          <a class="btn${has ? " ghost" : ""} sm" href="#/edit/${encodeURIComponent(t.id)}">Edit</a>
+          <details class="more"><summary class="btn ghost sm" aria-label="More for ${esc(t.name)}">More</summary><div class="more-list">
           <button class="btn ghost sm" data-act="duplicate" data-id="${esc(t.id)}">Duplicate</button>
           <button class="btn ghost sm" data-act="export" data-id="${esc(t.id)}" ${has ? "" : `disabled title="Add something to the theme first."`}>Export</button>
           <button class="btn ghost danger sm" data-act="delete" data-id="${esc(t.id)}" ${keep ? `disabled title="It is applied: apply another theme, or No theme, first."` : ""}>Delete</button>
+          </div></details>
         </div>
       </div>
     </article>`;
@@ -68,8 +61,7 @@ function renderLibrary() {
         <div class="preview"><img class="logo" src="/icon.png" alt=""></div>
         <div class="body">
           <div class="title"><span class="name">No theme</span>${stockOn ? `<span class="tag on">Applied</span>` : ""}</div>
-          <div class="meta">The console's own look, also after a restart.</div>
-          ${stockOn ? "" : `<div class="actions"><button class="btn primary sm" data-act="apply" data-id="none">Apply</button></div>`}
+          ${stockOn ? "" : `<div class="actions"><button class="btn sm" data-act="apply" data-id="none">Apply</button></div>`}
         </div>
       </article>${cards}</div>`
     : `<div class="empty">
@@ -314,9 +306,27 @@ function playWav(btn) {
   audio.play().catch(e => { end(); toast(`Could not play it: ${e.message}`, "err"); });
 }
 
+/* A card's More: one open at a time, closed by a press elsewhere, Escape, or a choice (the first press of Delete
+   keeps it open, to be pressed again). Closing it takes back that first press. */
+function closeMore(except) {
+  for (const d of document.querySelectorAll("details.more[open]")) if (d !== except) d.open = false;
+}
+document.addEventListener("toggle", e => {
+  const del = e.target.matches("details.more:not([open])") && e.target.querySelector(".armed");
+  if (del) { armed.delete(del.dataset.id); del.classList.remove("armed"); del.textContent = "Delete"; }
+}, true);
+document.addEventListener("click", e => {
+  const inside = e.target.closest("details.more"), b = e.target.closest(".more-list [data-act]");
+  closeMore(b && b.dataset.act !== "delete" ? null : inside);
+});
+document.addEventListener("keydown", e => {
+  const open = e.key === "Escape" && document.querySelector("details.more[open]");
+  if (open) { closeMore(); open.querySelector("summary").focus(); }
+});
+
 const armed = new Map();
 function armDelete(btn, id) {
-  if (armed.get(id)) {
+  if (armed.get(id) && btn.classList.contains("armed")) {   /* (a card drawn again says Delete: that is a first press) */
     armed.delete(id);
     return api("DELETE", "/api/themes", { id })
       .then(() => { toast("Theme deleted.", "ok"); localSet(`aspects:${id}`, null); return refreshStatus(); })

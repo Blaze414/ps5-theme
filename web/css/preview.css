@@ -9,14 +9,14 @@
 .pv-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-lg); overflow: hidden;
   background: #0b1222; box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
   container-type: size; }
-.pv-stage .pv-busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: .9rem; }
+.pv-stage .pv-busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: .875rem; }
 .pv-stage canvas.hs { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; }
 .ap-preview .pv-stage canvas.hs, .pv-stage canvas.hs.cc { cursor: default; }
-.pv-note { color: var(--muted); font-size: .85rem; margin: 0; }
+.pv-note { color: var(--muted); font-size: .875rem; margin: 0; }
 .pv-hint { color: var(--text); }
 .pv-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pv-tabs { display: flex; gap: 6px; }
-.pv-looklbl { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .85rem; }
+.pv-looklbl { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .875rem; }
 .pv-looklbl select { padding: 6px 10px; border-radius: 10px; background: var(--surface); border: 0; }
 /* The Appearance part's own preview: the same drawings, inline, with an outline where a piece the console has none of would sit */
 .ap-preview { display: grid; gap: 10px; }

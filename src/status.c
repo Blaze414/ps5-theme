@@ -23,6 +23,7 @@ static int  progress_pct = -1;   /* how far the apply is, -1 when idle */
 static char progress_text[128];  /* what it is doing, in plain words */
 static int  results;             /* how many there have been */
 static char result[RESULT_MAX];  /* outcome of the last apply, for the UI */
+static size_t result_tip_len;    /* how much of its end says what to do to see all of it (rest mode) */
 static atomic_int reapply_requested;
 /* An apply asked for by the icon styler or the page's own styling of new icons (reapply_quietly): said once on the
    console when it is done, with what it was for, and not step by step as one you start: a game may be open. One you
@@ -79,7 +80,24 @@ set_result(const char *fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(result, sizeof(result), fmt, ap);
   results++;
+  result_tip_len = 0;
   va_end(ap);
+  pthread_mutex_unlock(&state_lock);
+}
+
+void
+result_tip(size_t len) {
+  pthread_mutex_lock(&state_lock);
+  result_tip_len = strlen(result) + 1 < sizeof(result) ? len : 0;   /* (cut short: its end isn't the tip's) */
+  pthread_mutex_unlock(&state_lock);
+}
+
+void
+result_rested(void) {
+  pthread_mutex_lock(&state_lock);
+  size_t n = strlen(result);
+  if(result_tip_len <= n) result[n - result_tip_len] = 0;
+  result_tip_len = 0;
   pthread_mutex_unlock(&state_lock);
 }
 

@@ -146,8 +146,8 @@ function titlesBody(asp) {
     const shared = [...new Set(g.pictures.flatMap(a => titlesOf(a.path)))].filter(t => t !== g.title)
       .map(t => (state.titleNames && state.titleNames.get(t)) || t);
     return `<div class="row-item${rep ? " replaced" : ""}">
-      <div class="info"><div class="file">${esc(name(g))}${rep ? ` <span class="tag on">Changed</span>` : ""}</div>
-        <div class="dir">${esc(g.title)} · ${plural(g.sets.length, "picture")}${shared.length ? ` · shares pictures with ${esc(shared.join(", "))}` : ""}</div></div>
+      <div class="info"><div class="file">${esc(name(g))}${rep ? CHANGED : ""}</div>
+        <div class="dir">${name(g) === g.title ? "" : esc(g.title)}${shared.length ? `. Shares pictures with ${esc(shared.join(", "))}.` : ""}</div></div>
       <div class="strip">${thumbFor(g.pictures.find(a => isImage(a) && state.files.has(a.path)) || g.pictures.find(isImage) || g.pictures[0])}</div>
       <div class="acts">${g.sets.map(x => `<button class="btn sm" data-act="title-pic" data-title="${esc(g.title)}" data-stem="${esc(x.stem)}" title="${esc(`${pictureName(x.stem)[1]} Files: ${x.files.map(a => a.path.replace(/^\/user\//, "")).join(", ")}`)}">Change ${esc(pictureName(x.stem)[0])}</button>`).join("")}
         ${rep ? `<button class="btn sm ghost danger" data-act="title-reset" data-title="${esc(g.title)}">Reset</button>` : ""}
@@ -169,16 +169,18 @@ function rcoBody(asp) {
   setTimeout(rcoShapesShow);
   const rows = all.slice().sort((a, b) => a.path.localeCompare(b.path)).map(a => {
     const rep = state.files.has(a.path), r = state.rco && state.rco.get(a.path), failed = rcoFailed.get(a.path);
-    const pics = r ? rcoPictures(r) : null, svgs = pics ? pics.filter(x => x.kind === "svg").length : 0;
+    const pics = r ? rcoPictures(r) : null;
+    if (pics && !pics.length && !rep) return "";   /* nothing in it to change */
+    const svgs = pics ? pics.filter(x => x.kind === "svg").length : 0;
     const what = pics ? `${plural(pics.length, "picture")}${svgs ? `, ${svgs} of them vector icons` : ""}`
       : failed ? `Could not be read: ${esc(failed)}` : loadingInline(`stock:${a.path}`);
     return `<div class="row-item${rep ? " replaced" : ""}">
-      <div class="info"><div class="file">${esc(baseName(a.path))}${rep ? ` <span class="tag on">Changed</span>` : ""}</div>
-        <div class="dir">${what} · ${fmtSize(a.size)}</div></div>
+      <div class="info"><div class="file">${esc(baseName(a.path))}${rep ? CHANGED : ""}</div>
+        <div class="dir">${what}</div></div>
       <div class="acts">${failed ? `<button class="btn sm" data-act="rco-retry">Try again</button>` : ""}${pics && pics.length ? `
         ${svgs ? `<button class="btn sm" data-act="rco-number" data-path="${esc(a.path)}" data-vector="1">Number icons</button>` : ""}
         <button class="btn sm" data-act="rco-number" data-path="${esc(a.path)}">Number all</button>` : ""}
-        ${rep ? `<button class="btn sm ghost danger" data-act="rco-reset" data-path="${esc(a.path)}">Remove</button>` : ""}
+        ${rep ? `<button class="btn sm ghost danger" data-act="rco-reset" data-path="${esc(a.path)}">Reset</button>` : ""}
       </div></div>`;
   }).join("");
   return `<p class="note">The icons of the Control Center are in <a href="${sectionHref("control-center")}">Control Center</a>.</p>

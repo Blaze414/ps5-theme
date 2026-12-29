@@ -106,13 +106,13 @@ async function uiSoundsShow() {
       };
       const row = s => {
         const mine = mineOf(s), at = `data-path="${esc(path)}" data-id="${esc(s.id)}"`, wait = mine ? late(s) : 0;
-        return `<div class="row-item${mine ? " replaced" : ""}">
-          <div class="info"><div class="file">${esc(s.name)}${mine ? ` <span class="tag on">Replaced</span>` : ""}</div>
-            <div class="dir">${esc(s.id)} · ${length(s)}${wait ? ` · yours gets loud ${wait.toFixed(2)} s after you press` : ""}</div></div>
+        return `<div class="row-item${mine ? " replaced" : ""}" title="${esc(s.id)}">
+          <div class="info"><div class="file">${esc(s.name)}${mine ? CHANGED : ""}</div>
+            <div class="dir">${length(s)}${wait ? `. Yours gets loud ${wait.toFixed(2)} s after you press.` : ""}</div></div>
           <div class="acts"><button class="btn sm ghost" data-act="uisnd-play" ${at}>Play</button>
             ${mine ? `<button class="btn sm ghost" data-act="uisnd-play" ${at} data-mine="1">Play yours</button>` : ""}
             ${wait ? `<button class="btn sm" data-act="uisnd-hit" ${at} title="Cut the quieter sound before its hit (keeping the last 10 ms, faded in), so it plays the moment you press">Start at the hit</button>` : ""}
-            <button class="btn sm" data-act="uisnd-pick" ${at}>${mine ? "Replace" : "Attach"}</button>
+            <button class="btn sm" data-act="uisnd-pick" ${at}>Change</button>
             ${mine ? `<button class="btn sm ghost danger" data-act="uisnd-reset" ${at}>Reset</button>` : ""}</div></div>`;
       };
       const defaults = list.filter(s => !s.set);
@@ -125,7 +125,7 @@ async function uiSoundsShow() {
         const mine = items.filter(mineOf).length;
         const open = key in opened ? opened[key] : first || mine > 0;
         return `<details class="fold" data-sound-group="${esc(key)}"${open ? " open" : ""}>
-          <summary><span class="fold-title">${esc(title)}</span><span class="fold-count">${plural(items.length, "sound")}${mine ? ` · ${mine} replaced` : ""}</span></summary>
+          <summary><span class="fold-title">${esc(title)}</span><span class="fold-count">${mine ? `${mine} of ${plural(items.length, "sound")} changed` : plural(items.length, "sound")}</span></summary>
           <div class="rows">${items.map(row).join("")}</div></details>`;
       };
       const groups = [...UI_SOUND_GROUPS, { id: "other", title: "Other" }]

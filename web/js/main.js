@@ -131,7 +131,7 @@ document.addEventListener("click", async e => {
       try {
         await api("DELETE", "/api/theme/sources", { id: state.editId });
         await refreshStatus();
-        toast(`Removed ${plural(had, "original")} (${fmtSize(bytes)}). Their options now apply when you attach a picture again.`, "ok", 7000);
+        toast(`Removed ${plural(had, "original")} (${fmtSize(bytes)}). Their options now apply when you choose a picture again.`, "ok", 7000);
       } catch (err) { toast(err.message, "err"); }
       await loadOriginals();
       ASPECTS.forEach(renderAspect);
@@ -368,7 +368,7 @@ async function placementChangedNow(path) {
   const asp = aspectById("appearance");
   if (!state.files.has(path)) return;
   if (!state.sources.has(path) && !state.keepOriginals) {
-    toast("This theme does not keep original pictures, so this applies the next time you attach a picture.", "", 7000);
+    toast("This theme does not keep original pictures, so this applies the next time you choose a picture.", "", 7000);
     return;
   }
   const p = progressToast(`Making ${appearanceName(path)} again…`);

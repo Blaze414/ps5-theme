@@ -60,6 +60,11 @@ an_apply(void) {
   int had = last_result(s, sizeof(s));
   set_result("%s", big);
   CHECK_INT(last_result(s, sizeof(s)), had + 1); CHECK_INT(strlen(s), RESULT_MAX - 1); set_result("%s", big); CHECK_INT(last_result(s, sizeof(s)), had + 2);
+  result_tip(5); result_rested(); last_result(s, sizeof(s)); CHECK_INT(strlen(s), RESULT_MAX - 1);   /* cut short: its end isn't the tip */
+  set_result("Night applied. Rest."); result_tip(6); CHECK_INT(last_result(s, sizeof(s)), had + 3); CHECK_STR(s, "Night applied. Rest.");
+  result_rested(); CHECK_INT(last_result(s, sizeof(s)), had + 3); CHECK_STR(s, "Night applied.");
+  result_rested(); last_result(s, sizeof(s)); CHECK_STR(s, "Night applied.");   /* once */
+  result_tip(6); set_result("Day applied."); result_rested(); last_result(s, sizeof(s)); CHECK_STR(s, "Day applied.");   /* another apply's */
 }
 
 static void

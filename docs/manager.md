@@ -28,12 +28,11 @@ The library is the home page.
 
 - **Cards:** each theme shows its home screen as your console would show it
   with the theme (since 1.89, [drawn as the Preview draws it](#preview-picture)),
-  its number of files, music length, and "unsaved changes" when it has some. The firmware shows only
-  when it isn't this console's ("Any firmware", or **Other firmware** with
-  what to do about it). The applied theme is outlined and tagged **Applied**.
+  its name, and a tag only when there is something to know: **Unsaved** with
+  unsaved changes, **Other firmware** with what to do about it. The applied theme is outlined and tagged **Applied**.
   Selecting a card's picture opens the theme, as **Edit** does.
 - **Card buttons:** **Apply** (**Apply again** for the one applied, **Save and
-  apply** with unsaved changes), **Edit**, **Duplicate**,
+  apply** with unsaved changes), **Edit**, and **More** with **Duplicate**,
   **Export** and **Delete**. Delete asks for a second press ("Press again to
   delete", for 6 seconds). A button that can't be used says why: an empty
   theme, another firmware, or (for Delete) the theme being applied. A theme
@@ -192,8 +191,8 @@ theme's parts on the left, the part you're changing on the right.
   part has a small picture of what the theme puts there (your background,
   your first icon, "Aa" in your font), or else the console's own icon for
   that kind of thing (music, sound, photo, games and apps, the PlayStation
-  shapes for the Appearance themes), and a line saying what it holds: "3
-  changed", a song's length, or "Console's own". The console's icons are
+  shapes for the Appearance themes), and a line saying what the theme
+  changes in it, if anything: "3 changed", or a song's length. The console's icons are
   read from the console as the page runs (`/api/ui-icon`); none of Sony's
   pictures are part of the manager.
 - **Each part has its own address** (`#/edit/<theme>/<part>`), so the
@@ -202,9 +201,9 @@ theme's parts on the left, the part you're changing on the right.
   go to its neighbours in the list.
 - **On a phone** the list comes first; a part opens on its own, with **‹ All
   parts** to go back to the list.
-- **A part's head** says what it changes, how much the theme changes it, and
-  when it shows where that isn't straight away ("After rest mode", "After a
-  game's music"). **Reset all** puts back the
+- **A part's head** says what it changes, and when it shows where that isn't
+  straight away ("Shows after rest mode"). A changed row has a blue dot before
+  its name, as the part has in the list. **Reset all** puts back the
   console's own for the whole part, after asking.
 
 **Name and picture** holds the theme's settings:
@@ -363,7 +362,7 @@ going-back sounds follow.
 
 - **Play** plays the console's sound on the device you're using; **Play
   yours** plays the theme's.
-- **Attach** takes any audio file. It starts at its hit, as the console's
+- **Change** takes any audio file. It starts at its hit, as the console's
   sounds do (they get loud within 5 to 35 ms): silence and anything quieter
   before the hit are cut, keeping the last 10 ms faded in, so it plays the
   moment you press. A clip from a game often has a quiet stretch before its
@@ -391,7 +390,7 @@ How the sounds are written, byte for byte in Sony's layout, is in
 The music the home screen plays. Add any audio file the browser can play
 (MP3, AAC, FLAC, WAV and so on). The section then shows:
 
-- the music's length and whether it is "Encoded and verified";
+- the music's length and whether it is "Ready";
 - a player for the song the theme keeps;
 - **Choose part**, **Replace** and **Remove**;
 - **Add song**, which makes it a [playlist](home-music.md#playlists): the
@@ -533,7 +532,7 @@ time. **Number icons** (start with these, in
 file into its own number on a pink square, drawn in exactly the format of
 the console's own picture (on every frame of a moving one, since 2.19). Apply the theme, then put the console in rest mode
 and wake it: the interface reads these files when it starts. Type any number
-you see into the lookup box to find out which picture it is. **Remove** puts
+you see into the lookup box to find out which picture it is. **Reset** puts
 the console's own pictures back. If the interface keeps restarting with the
 theme applied, the plugin takes the theme down by itself (see
 [When the interface keeps restarting](how-it-works.md#when-the-interface-keeps-restarting)).
@@ -1003,8 +1002,7 @@ Lines worth knowing:
 
 ### About
 
-The plugin's version, the console's firmware, the manager's address, the room
-left for themes, the theme applied and who can open the manager: what a
+The plugin's version, the console's firmware and the manager's address: what a
 report about a problem needs.
 
 Below them, **Check for updates automatically** (on until you turn it off):
@@ -1026,7 +1024,9 @@ The plugin keeps 1 GB of the console's storage free for the console's own
 saves and records (since 1.66). A file that would eat into that isn't sent:
 "The console's storage is nearly full: free some space, then try again". The
 same goes for Mix and match and for applying a theme, whose folder copies are
-refused and logged in **Settings, Log** as "storage nearly full".
+refused and logged in **Settings, Log** as "storage nearly full"; the
+manager then says the theme was not applied, or only partly, because the
+storage is nearly full (since 2.26; it blamed the theme's files before).
 
 ## On a phone, and on the console
 

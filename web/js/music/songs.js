@@ -176,7 +176,7 @@ function playlistBody(t) {
     const repeat = !last || pl.endMode !== "loop-last" ? ""
       : pl.loopStart !== null && Math.abs(pl.loopEnd - end) > 1e-3 ? `, then repeats ${fmtClock(pl.loopStart)} to ${fmtClock(pl.loopEnd)}`
       : pl.loopStart !== null && pl.loopStart > tr.start + 0.05 ? `, then repeats from ${fmtClock(pl.loopStart)}` : ", then repeats";
-    return `<div class="row-item replaced">
+    return `<div class="row-item">
         <div class="info"><div class="file">${i + 1}. ${esc(name)}</div>
           <div class="dir">${esc(part + repeat)}${len ? ` · ${fmtTime(len)}` : ""}</div></div>
         <div class="acts">
@@ -187,8 +187,8 @@ function playlistBody(t) {
           <button class="btn sm ghost danger" data-act="song-remove" data-pos="${i}">Remove</button>
         </div></div>`;
   }).join("");
-  return `<div class="row-item replaced">
-      <div class="info"><div class="file">Playlist · ${plural(tracks.length, "song")}${total ? ` · ${fmtTime(total)}` : ""}</div>
+  return `<div class="row-item">
+      <div class="info"><div class="file">Playlist: ${plural(tracks.length, "song")}${total ? `, ${fmtTime(total)}` : ""}</div>
         <div class="dir" id="home-music-status">${converted ? "Checking the home music file…" : "Not made into the home music yet."}</div></div>
       <div class="acts">
         <button class="btn sm primary" data-act="convert-music" id="home-music-fix" ${converted ? "hidden" : ""}>${converted ? "Encode again" : "Make the home music"}</button>

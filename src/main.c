@@ -340,6 +340,7 @@ int starting_s = STARTING_SECONDS;
        rest mode; found at any other time, it is only told about: the console went down 2 s after a running copy
        started its successor (2026-12-26). A copy started by hand still takes over. */
     int rested = shellui_rest_over();
+    if(rested) result_rested();
     if(rested || mono_seconds() - last_update_check >= UPDATE_CHECK_SECONDS) {
       int start = rested || !looked_for_update || update_while_running;
       looked_for_update = 1;

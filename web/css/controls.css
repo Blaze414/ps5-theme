@@ -16,7 +16,7 @@ input[type=number]:focus-visible { box-shadow: 0 0 0 2px #fff; }
 .sub-head + .note { margin: 4px 0 12px; }
 /* Folded groups: a part's long list in categories, each a row that opens */
 .folds { display: grid; gap: 8px; }
-.fold { border-radius: var(--radius); background: rgba(255, 255, 255, .03); }
+.fold { border-radius: var(--radius); }
 .fold > summary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; list-style: none; border-radius: var(--radius);
   font-weight: 500; transition: background .15s; }
 .fold > summary::-webkit-details-marker { display: none; }
@@ -27,11 +27,12 @@ input[type=number]:focus-visible { box-shadow: 0 0 0 2px #fff; }
 .fold > summary:focus-visible::before, .fold > summary:focus-visible .fold-count { color: rgba(0, 0, 0, .62); }
 .fold-title { flex: 1; min-width: 0; }
 .fold-count { font-size: .8125rem; font-weight: 400; color: var(--muted); white-space: nowrap; }
-.fold > .rows { padding: 0 8px 8px; }
+.fold > .rows { padding: 0 0 8px; }
 .stack { display: grid; gap: 12px; }
 /* Options drawn as they'll look: each a choice you can see before you pick it */
 .fit-field { grid-column: 1 / -1; }
 .icon-style { display: grid; gap: 14px; }
+.aspect-body > .panel { padding: 0; border-radius: 0; background: none; }   /* a group within a part, not a card within a card */
 /* The picture behind the icons, placed as a profile picture is */
 /* laid out as the Preview is: its bar and its picture straight on the backdrop, the controls in a standard panel */
 .bge-dialog { width: min(1100px, 94vw); max-height: 92vh; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
@@ -58,7 +59,7 @@ input[type=number]:focus-visible { box-shadow: 0 0 0 2px #fff; }
 .istyle-busy:empty { display: none; }
 .istyle-row { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(13.75rem, 1fr)); align-items: start; }
 .istyle-groups { display: grid; gap: 12px; }   /* stacked: the tiles' cards get the whole width */
-.istyle-group { border: 0; margin: 0; min-width: 0; padding: 12px 14px 14px; border-radius: var(--radius); background: rgba(255, 255, 255, .04); display: grid; gap: 10px; }
+.istyle-group { border: 0; margin: 0; min-width: 0; padding: 8px 0 0; display: grid; gap: 10px; }
 .istyle-group legend { float: left; width: 100%; padding: 0; font-size: .875rem; font-weight: 500; color: var(--text); }
 .istyle-group legend .count { margin-left: 6px; font-weight: 400; color: var(--faint); }
 .istyle-group .note { margin: 0; }
@@ -73,7 +74,7 @@ input[type=color] { width: 56px; height: 36px; border: 0; border-radius: 10px; b
 input[type=color]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; box-shadow: none; }
 .opts { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.375rem), 1fr)); }
 .opts.place { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.125rem), 1fr)); margin-top: 4px; }
-.opt { position: relative; display: grid; gap: 2px; justify-items: start; text-align: left; padding: 8px; border: 0; border-radius: var(--radius); cursor: pointer;
+.opt { position: relative; display: grid; align-content: start; gap: 2px; justify-items: start; text-align: left; padding: 8px; border: 0; border-radius: var(--radius); cursor: pointer;
   background: rgba(255, 255, 255, .04); color: var(--text); font: inherit; transition: background .15s, box-shadow .15s, transform .18s var(--ease); }
 .opt canvas { width: 100%; height: auto; border-radius: 8px; margin-bottom: 6px; background: #000; }
 .opt b { font-size: .875rem; font-weight: 500; }
