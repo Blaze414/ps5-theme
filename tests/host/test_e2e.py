@@ -2651,6 +2651,10 @@ def t_trickled_upload_is_cut():
                 reply = s.recv(256)
             except socket.timeout:
                 pass
+        while reply and not reply.endswith(b"}"):   # the answer can come in pieces: its headers, then its words
+            more = s.recv(256)
+            assert more, reply
+            reply += more
         s.close()
         assert b"upload was interrupted" in reply and time.time() - start < 10, (reply, time.time() - start)
     finally:
