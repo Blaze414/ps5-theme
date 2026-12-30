@@ -1,5 +1,6 @@
 /* Logging to LOG_FILE with rotation, plus console notifications. */
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -8,6 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 #include "log.h"
@@ -24,7 +26,20 @@ static _Thread_local int writing_log;   /* this thread holds log_lock: anything 
 
 void
 log_init(void) {
+  struct stat st;
+  if(!fstat(STDOUT_FILENO, &st) && S_ISFIFO(st.st_mode)) fcntl(STDOUT_FILENO, F_SETFL, O_NONBLOCK);   /* (see say_out) */
   fs_mkdirs(LOG_DIR);
+}
+
+
+/* A line for whoever started this copy (etaHEN's log, an ELF loader's client), never waiting: the starter may stop
+   reading without closing, and on 2026-12-30 every thread hung at its next line once such a connection was full, the
+   manager with them. What doesn't fit is lost there; the log file has it. Not O_NONBLOCK for a socket: the starter
+   may write to the same one. */
+static void
+say_out(const char *line, size_t n) {
+  if(send(STDOUT_FILENO, line, n, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0 || errno != ENOTSOCK) return;
+  if(write(STDOUT_FILENO, line, n) < 0) { /* nothing better to do */ }
 }
 
 
@@ -42,20 +57,21 @@ rotate_if_needed(void) {
 
 static void
 vlog(const char *level, const char *fmt, va_list ap) {
-  char line[1200];
+  char out[12 + 1200] = "[ps5-theme] ", *line = out + 12;   /* (the file's lines go without the name) */
+  const size_t size = sizeof(out) - 12;
   struct timespec ts;
   struct tm tm;
 
   clock_gettime(CLOCK_REALTIME, &ts);
   localtime_r(&ts.tv_sec, &tm);
-  int n = snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d %s ",
+  int n = snprintf(line, size, "%04d-%02d-%02d %02d:%02d:%02d %s ",
                    tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
                    tm.tm_hour, tm.tm_min, tm.tm_sec, level);
   if(n < 0) return;
-  int m = vsnprintf(line + n, sizeof(line) - n - 1, fmt, ap);
+  int m = vsnprintf(line + n, size - n - 1, fmt, ap);
   if(m < 0) return;
   n += m;
-  if(n > (int)sizeof(line) - 2) n = sizeof(line) - 2;
+  if(n > (int)size - 2) n = (int)size - 2;
   line[n++] = '\n';
 
   if(!writing_log) {   /* (a refusal by the write guard while rotating: on stdout only) */
@@ -71,10 +87,7 @@ vlog(const char *level, const char *fmt, va_list ap) {
     pthread_mutex_unlock(&log_lock);
   }
 
-  /* Also to stdout, which etaHEN connects to its log socket. */
-  fwrite("[ps5-theme] ", 1, 12, stdout);
-  fwrite(line, 1, n, stdout);
-  fflush(stdout);
+  say_out(out, 12 + (size_t)n);
 }
 
 

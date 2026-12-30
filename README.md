@@ -20,7 +20,7 @@ the plugin stops, and the plugin puts your theme back each time etaHEN starts.
 
 ![The theme library](docs/screenshots/library.png)
 
-Version 2.27. Themes App 1.17. Developed and tested on a PS5 with firmware
+Version 2.30. Themes App 1.19. Developed and tested on a PS5 with firmware
 13.42, with etaHEN 2.5B (unified build) and on its own from PS5 Payload
 Manager; the builds since 2.05 with Payload Manager and OnionHEN (1.0.0-beta10).
 

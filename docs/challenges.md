@@ -68,6 +68,7 @@ The problems met while building this, and how each was solved. Part of the [PS5 
 - [An app that ran out of memory](#an-app-that-ran-out-of-memory)
 - [A tile that kept its old picture](#a-tile-that-kept-its-old-picture)
 - [Starting the plugin from the app](#starting-the-plugin-from-the-app)
+- [A manager that stopped answering after the app started it](#a-manager-that-stopped-answering-after-the-app-started-it)
 - [A preview without the console's look](#a-preview-without-the-consoles-look)
 - [A shutdown as a game starts](#a-shutdown-as-a-game-starts)
 
@@ -1406,6 +1407,18 @@ sends with `MSG_NOSIGNAL`, so a closed connection is an error it reports; the ap
 connection early, and without it they end with SIGPIPE (exit 141). The app also starts the plugin only when nothing answered since it opened, at most twice,
 and only its own copy, checked by SHA-256 (see
 [Design decisions](decisions.md#the-app-starts-only-its-own-copy-of-the-plugin)).
+
+## A manager that stopped answering after the app started it
+
+On 30 December 2026 a theme being applied again never finished, and after the next rest the manager stopped
+answering. Nothing had crashed. The log showed each part of the plugin write one line and then nothing more: the web
+server said it was listening again, and the line that always follows never came.
+
+Each log line also goes to the program's output, and the payload loader makes that the connection the program was
+sent over. Here that was the Themes App, which reads it for a moment and then closes it. A connection that nobody reads
+and that doesn't fail fills up, and the next write waits for good. Why this one didn't fail once the app had closed
+isn't known. **Solution (2.30):** a line for the output never waits. What doesn't fit is dropped there, and the log
+file still gets every line. The unit test fills a connection and a pipe that nobody reads; before the fix it hung.
 
 ## A preview without the console's look
 

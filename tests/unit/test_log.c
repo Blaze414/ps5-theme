@@ -1,3 +1,5 @@
+#include <sys/socket.h>
+
 #include "../../src/log.c"
 
 #include "unit.h"
@@ -62,4 +64,51 @@ no_folder(void) {
   CHECK(mono_seconds() >= a);
 }
 
-int main(void) { RUN(one_line_each); RUN(turned_over_by_threads); RUN(no_folder); return unit_done(); }
+/* Started by the Themes App or an ELF loader, stdout is the starter's connection, which it may stop reading without
+   closing: on 2026-12-30 each thread hung at its next line once that was full. Every line still reaches the file. */
+static void
+nobody_reads(int in, int out) {
+  int keep = dup(STDOUT_FILENO);
+  unit_run("rm -rf " LOG_DIR);
+  fflush(stdout);
+  dup2(out, STDOUT_FILENO);
+  close(out);
+  log_init();
+  log_msg("first");
+  char got[200];
+  ssize_t n = read(in, got, sizeof(got) - 1);
+  alarm(30);   /* (a write that waits ends the test here) */
+  unit_threads(8, fill);
+  alarm(0);
+  dup2(keep, STDOUT_FILENO);
+  close(keep);
+  close(in);
+  got[n > 0 ? n : 0] = 0;
+  CHECK(!strncmp(got, "[ps5-theme] 20", 14) && strstr(got, " INFO  first\n"));
+  CHECK_INT(lines_in(LOG_FILE) + lines_in(LOG_DIR "/log.1.txt") + lines_in(LOG_DIR "/log.2.txt"), 2001);
+}
+
+static void
+full_connection(void) { int s[2]; CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, s)); nobody_reads(s[0], s[1]); }
+
+static void
+full_pipe(void) { int s[2]; CHECK(!pipe(s)); nobody_reads(s[0], s[1]); }
+
+/* The starter gone: its connection refuses every line. */
+static void
+closed_connection(void) {
+  int s[2], keep = dup(STDOUT_FILENO);
+  unit_run("rm -rf " LOG_DIR);
+  CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, s));
+  close(s[0]);
+  fflush(stdout);
+  dup2(s[1], STDOUT_FILENO);
+  close(s[1]);
+  log_init();
+  log_msg("one"); log_err("two");
+  dup2(keep, STDOUT_FILENO);
+  close(keep);
+  CHECK_INT(lines_in(LOG_FILE), 2);
+}
+
+int main(void) { RUN(one_line_each); RUN(turned_over_by_threads); RUN(full_connection); RUN(full_pipe); RUN(closed_connection); RUN(no_folder); return unit_done(); }
